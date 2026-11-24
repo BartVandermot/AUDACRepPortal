@@ -20,6 +20,11 @@
 //
 // Called by pg_cron every 5 minutes when something waits and the switch
 // (app_flags.crm_writeback_enabled) is on, or by a manager.
+//
+// { "fill_rep_firms": true } (Bart, 2026-11-24; pg_cron nightly after the CRM
+// sync): fills the empty Rep Firm field on open deals in Dynamics with the firm
+// the portal assigned them. Only that one field, only when it is empty (never
+// overwrites one someone set), only open deals (Dynamics won't edit closed ones).
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -193,6 +198,41 @@ async function pushOne(svc: any, p: any, firm: { name: string; account: string |
   return { project: p.project_name, result: p.dynamics_id ? "updated" : "written", id: oppId };
 }
 
+// deno-lint-ignore no-explicit-any
+async function fillRepFirms(svc: any, firmById: Map<string, { name: string; account: string | null }>) {
+  const { data: deals, error } = await svc.from("pipeline_entries")
+    .select("crm_id, rep_firm_id, project_name").eq("status", "Open").not("crm_id", "is", null);
+  if (error) throw error;
+  // deno-lint-ignore no-explicit-any
+  const byId = new Map<string, any>((deals || []).map((d: any) => [d.crm_id, d]));
+  const ids = [...byId.keys()];
+  // deno-lint-ignore no-explicit-any
+  const errors: any[] = [];
+  let empty = 0, filled = 0, failed = 0, noAccount = 0;
+  outer:
+  for (let i = 0; i < ids.length; i += 20) {
+    const filter = `statecode eq 0 and _pvs_repfirmid_value eq null and (${ids.slice(i, i + 20).map((id) => `opportunityid eq ${id}`).join(" or ")})`;
+    const r = await dv("GET", `opportunities?$select=opportunityid&$filter=${encodeURIComponent(filter)}`);
+    if (!r.ok) throw new Error(`Reading the deals failed: ${r.error}`);
+    for (const o of r.data?.value || []) {
+      empty++;
+      const d = byId.get(o.opportunityid);
+      const firm = d ? firmById.get(d.rep_firm_id) : undefined;
+      if (!firm?.account) { noAccount++; continue; }
+      const u = await dv("PATCH", `opportunities(${o.opportunityid})`,
+        { "pvs_RepFirmId@odata.bind": `/accounts(${firm.account})` }, { "If-Match": "*" });
+      if (u.ok) filled++;
+      else {
+        failed++;
+        errors.push({ project: d.project_name, error: u.error });
+        // The same refusal every time (e.g. a missing privilege): stop asking.
+        if (filled === 0 && failed >= 3) break outer;
+      }
+    }
+  }
+  return { open_deals: ids.length, empty, filled, failed, no_firm_account: noAccount, errors: errors.slice(0, 10) };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const svc = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
@@ -216,6 +256,10 @@ Deno.serve(async (req) => {
     const { data: firms, error: fErr } = await svc.from("rep_firms").select("id, name, crm_account_external_id");
     if (fErr) throw fErr;
     const firmById = new Map((firms || []).map((f: any) => [f.id, { name: f.name, account: f.crm_account_external_id || null }]));
+
+    // deno-lint-ignore no-explicit-any
+    const input: any = await req.json().catch(() => ({}));
+    if (input?.fill_rep_firms === true) return json(await fillRepFirms(svc, firmById));
 
     const { data: rows, error } = await svc.from("rep_projects")
       .select("*")
