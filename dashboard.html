@@ -391,7 +391,7 @@
 
   // ---------- Scorecard ----------
   async function loadFirms() {
-    const { data } = await client.from('rep_firms').select('id, name, territory, states').eq('status', 'active').order('name');
+    const { data } = await client.from('rep_firms').select('id, name, territory, states, invited_at, portal_hold_reason').eq('status', 'active').order('name');
     firmsCache = data || [];
   }
 
@@ -1534,7 +1534,7 @@
       client.from('rep_firm_zip_ranges').select('state_code'),
       client.from('crm_contacts').select('external_id', { count: 'exact', head: true }).eq('blocks_pipeline_sync', true),
       client.from('crm_contacts').select('external_id', { count: 'exact', head: true }).eq('source', 'manual'),
-      client.from('profiles').select('id, rep_firm_id, crm_contact_external_id, full_name, email').eq('role', 'rep').eq('is_active', true),
+      client.from('profiles').select('id, rep_firm_id, crm_contact_external_id, full_name, email, created_at, is_test_account').eq('role', 'rep').eq('is_active', true),
       client.from('rep_firm_aliases').select('id', { count: 'exact', head: true }).is('rep_firm_id', null),
       client.from('pipeline_entries').select('uploaded_at').not('crm_id', 'is', null).order('uploaded_at', { ascending: false }).limit(1),
       client.from('education_records').select('uploaded_at').order('uploaded_at', { ascending: false }).limit(1),
@@ -1564,8 +1564,16 @@
         && (['Forwarded', 'Qualified'].includes(l.crm_status_reason) || latest.has(l.external_id)));
       leadData = { leads, latest, byLead };
     }
-    const usageRows = (usage.data || []).filter(u => u.is_active !== false);
+    // Test accounts (a manager trying the app as a rep) never count as a firm's rep.
+    const testIds = new Set((reps.data || []).filter(r => r.is_test_account).map(r => r.id));
+    const usageRows = (usage.data || []).filter(u => u.is_active !== false && !testIds.has(u.rep_id));
     const firmsWithReps = new Set(usageRows.map(u => u.rep_firm_id).filter(Boolean));
+    // First sign-up per firm: a firm whose team only just joined isn't "quiet" yet.
+    const firstSignupByFirm = new Map();
+    (reps.data || []).filter(r => !r.is_test_account && r.rep_firm_id).forEach(r => {
+      const d = (r.created_at || '').slice(0, 10);
+      if (d && (!firstSignupByFirm.get(r.rep_firm_id) || d < firstSignupByFirm.get(r.rep_firm_id))) firstSignupByFirm.set(r.rep_firm_id, d);
+    });
     const lastActByFirm = new Map();
     usageRows.forEach(u => { if (u.last_activity_date && (!lastActByFirm.get(u.rep_firm_id) || u.last_activity_date > lastActByFirm.get(u.rep_firm_id))) lastActByFirm.set(u.rep_firm_id, u.last_activity_date); });
     const quietCutoff = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
@@ -1575,7 +1583,7 @@
     const syncedKeys = new Set(synced.map(a => a.name_key).filter(Boolean));
     const manual = accounts.filter(a => a.source === 'manual');
     const unassigned = accounts.filter(a => !a.rep_firm_id && a.is_active !== false && a.source !== 'manual' && !NOT_ASSIGNABLE.has(a.relationship_type));
-    const repRows = reps.data || [];
+    const repRows = (reps.data || []).filter(r => !r.is_test_account);
     // Active reps whose linked CRM contact was deactivated in Dynamics: most likely left their firm.
     const linkedIds = repRows.map(r => r.crm_contact_external_id).filter(Boolean);
     const { data: goneContacts } = linkedIds.length
@@ -1610,8 +1618,15 @@
       openQuestions: openQuestions.count || 0,
       // Newest report per lead; "not interested" needs nothing in Dynamics (Forwarded = already disqualified).
       leadWins: (() => { const m = new Map(); (leadWins.data || []).forEach(f => { if (!m.has(f.lead_external_id)) m.set(f.lead_external_id, f.outcome); }); return [...m.values()].filter(o => o !== 'not_relevant').length; })(),
-      firmsNoReps: firmsCache.filter(f => !firmsWithReps.has(f.id)).length,
-      firmsQuiet: firmsCache.filter(f => firmsWithReps.has(f.id) && !((lastActByFirm.get(f.id) || '') >= quietCutoff)).length,
+      // Firms on hold or leaving (portal_hold_reason) are left out of both nudges.
+      firmsHeld: firmsCache.filter(f => f.portal_hold_reason),
+      firmsNoReps: firmsCache.filter(f => !f.portal_hold_reason && !firmsWithReps.has(f.id)),
+      firmsQuiet: firmsCache.filter(f => !f.portal_hold_reason && firmsWithReps.has(f.id)
+        && (firstSignupByFirm.get(f.id) || '') < quietCutoff
+        && !((lastActByFirm.get(f.id) || '') >= quietCutoff)),
+      firmsNew: firmsCache.filter(f => !f.portal_hold_reason && firmsWithReps.has(f.id)
+        && (firstSignupByFirm.get(f.id) || '') >= quietCutoff
+        && !((lastActByFirm.get(f.id) || '') >= quietCutoff)),
       repEmailsByFirm: repRows.reduce((m, r) => { if (r.rep_firm_id && r.email) (m[r.rep_firm_id] ||= []).push(r.email); return m; }, {}),
     };
   }
@@ -1661,7 +1676,7 @@
     });
     if (ops.dealUpdates) items.push({
       state: 'todo', main: `<b class="ops-count">${plural(ops.dealUpdates, 'deal update')}</b> from reps to process`,
-      sub: 'Won, lost or moved deals reported on My territory. Change them in Dynamics, then mark them processed.',
+      sub: 'Won, lost or moved deals reported on My territory. Check each one and click Apply to Dynamics.',
       href: '/admin#pipeline', action: 'Process',
     });
     if (ops.openQuestions) items.push({
@@ -1681,14 +1696,30 @@
       sub: leadLate.slice(0, 5).map(x => `${escapeHtml(x.f.name)} ${x.n}`).join(' · ') + (leadLate.length > 5 ? ` · +${leadLate.length - 5} more` : '') + '. <a href="/reps#leads">Rates per firm</a>',
       remindLeads: true, action: 'Remind by email',
     });
-    if (ops.firmsQuiet) items.push({
-      state: 'todo', main: `<b class="ops-count">${plural(ops.firmsQuiet, 'firm')}</b> with reps but no activity in 30 days`,
-      sub: 'They have portal accounts but stopped logging. See who signed in last, and nudge them.',
+    const firmNames = (list) => list.map(f => escapeHtml(f.name)).join(', ');
+    if (ops.firmsQuiet.length) items.push({
+      state: 'todo', main: `<b class="ops-count">${plural(ops.firmsQuiet.length, 'firm')}</b> with reps but no activity in 30 days`,
+      sub: `${firmNames(ops.firmsQuiet)}. Their reps signed up over a month ago but don’t log. Raise it in your monthly call.`,
       href: '/reps#usage', action: 'Usage',
     });
-    if (ops.firmsNoReps) items.push({
-      state: 'off', main: `<b class="ops-count">${plural(ops.firmsNoReps, 'firm')}</b> without any rep account`,
-      sub: 'Send them their signup link (Reps, Copy Link).',
+    if (ops.firmsNew.length) items.push({
+      state: 'off', main: `<b class="ops-count">${plural(ops.firmsNew.length, 'firm')}</b> just getting started`,
+      sub: `${firmNames(ops.firmsNew)}. Reps signed up in the last 30 days, nothing logged yet. Nothing to do yet.`,
+      href: '/reps#usage', action: 'Usage',
+    });
+    // Invited less than two weeks ago: give them time before chasing.
+    const inviteCutoff = new Date(Date.now() - 14 * 86400000).toISOString().slice(0, 10);
+    const noRepsChase = ops.firmsNoReps.filter(f => !f.invited_at || f.invited_at < inviteCutoff);
+    const noRepsWait = ops.firmsNoReps.filter(f => f.invited_at && f.invited_at >= inviteCutoff);
+    if (noRepsChase.length) items.push({
+      state: 'todo', main: `<b class="ops-count">${plural(noRepsChase.length, 'firm')}</b> without any rep account`,
+      sub: `${noRepsChase.map(f => `${escapeHtml(f.name)} (${f.invited_at ? 'invited ' + escapeHtml(f.invited_at) : 'not invited yet'})`).join(', ')}. Follow up, or send their signup link (Reps, Copy Link).`,
+      href: '/reps#usage', action: 'Usage',
+    });
+    if (noRepsWait.length || ops.firmsHeld.length) items.push({
+      state: 'off', main: noRepsWait.length ? `<b class="ops-count">${plural(noRepsWait.length, 'firm')}</b> invited recently, no sign-ups yet` : `<b class="ops-count">${plural(ops.firmsHeld.length, 'firm')}</b> left out on purpose`,
+      sub: [noRepsWait.length && `${noRepsWait.map(f => `${escapeHtml(f.name)} (${escapeHtml(f.invited_at)})`).join(', ')}: give them two weeks.`,
+            ops.firmsHeld.length && `Not counted: ${ops.firmsHeld.map(f => `${escapeHtml(f.name)} (${escapeHtml(f.portal_hold_reason)})`).join('; ')}.`].filter(Boolean).join(' '),
       href: '/reps#usage', action: 'Usage',
     });
     if (ops.repsAttention) items.push({
