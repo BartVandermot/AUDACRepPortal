@@ -160,7 +160,7 @@
     <div class="page-meta-row">
       <label class="review-toggle">
         <input type="checkbox" id="needs-review-toggle" checked>
-        Show only items needing review (unassigned, manually added, or blocking pipeline sync)
+        Show only items needing review (unassigned, manually added, or blocking pipeline sync; a contact you set to "Unassigned" yourself counts as reviewed)
       </label>
       <span id="last-updated-note"></span>
     </div>
@@ -904,7 +904,10 @@
     if (statusFilter === 'active') rows = rows.filter(c => c.is_active !== false);
     else if (statusFilter === 'inactive') rows = rows.filter(c => c.is_active === false);
     if (needsReviewOnly()) {
-      rows = rows.filter(c => !c.rep_firm_id || c.blocks_pipeline_sync || c.source === 'manual');
+      // A contact a manager deliberately set to "Unassigned" (override, no
+      // firm) has been reviewed already -- not a rep, out of territory -- so
+      // it leaves this list; only never-decided unassigned contacts stay.
+      rows = rows.filter(c => (!c.rep_firm_id && !c.rep_firm_overridden) || c.blocks_pipeline_sync || c.source === 'manual');
       // A blocking contact is actively costing real pipeline data every sync
       // -- worth seeing before the much larger pile of merely-unassigned
       // dealer contacts who were never going to be reps anyway.
