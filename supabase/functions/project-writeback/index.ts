@@ -233,12 +233,57 @@ async function fillRepFirms(svc: any, firmById: Map<string, { name: string; acco
   return { open_deals: ids.length, empty, filled, failed, no_firm_account: noAccount, errors: errors.slice(0, 10) };
 }
 
+// { "apply_deal_update": "<deal_status_updates.id>" } (Bart, 2026-12-03): a
+// manager approves a won / lost / moved deal a rep reported on My territory.
+// Won or Lost closes the opportunity with the rep's date; Still open with a
+// date moves the estimated close date. The rep's note (free text) is not
+// applied. Then the update is marked processed; the next sync brings it in.
+// deno-lint-ignore no-explicit-any
+async function applyDealUpdate(svc: any, updateId: string, userId: string | null) {
+  const { data: u, error } = await svc.from("deal_status_updates").select("*").eq("id", updateId).maybeSingle();
+  if (error) throw error;
+  if (!u) return { error: "Update not found" };
+  if (u.handled_at) return { error: "This update was already processed" };
+
+  const g = await dv("GET", `opportunities(${u.crm_id})?$select=statecode,name`);
+  if (!g.ok) return { error: `Reading the deal failed: ${g.error}` };
+  if (g.data?.statecode !== 0) return { error: "This deal is already closed in Dynamics. Mark the update as processed." };
+
+  const who = u.submitted_by_email || "the rep";
+  let result: string;
+  if (u.proposed_status === "Won" || u.proposed_status === "Lost") {
+    const action = u.proposed_status === "Won" ? "WinOpportunity" : "LoseOpportunity";
+    // deno-lint-ignore no-explicit-any
+    const close: any = {
+      subject: `${u.proposed_status}, reported by ${who} in the AUDAC Rep App`.slice(0, 200),
+      "opportunityid@odata.bind": `/opportunities(${u.crm_id})`,
+    };
+    if (u.proposed_close_date) close.actualend = u.proposed_close_date;
+    if (u.note) close.description = String(u.note).slice(0, 2000);
+    const r = await dv("POST", action, { OpportunityClose: close, Status: u.proposed_status === "Won" ? STATUS_WON : STATUS_LOST });
+    if (!r.ok) return { error: `Closing the deal failed: ${r.error}` };
+    result = u.proposed_status === "Won" ? "closed as won" : "closed as lost";
+  } else if (u.proposed_close_date) {
+    const r = await dv("PATCH", `opportunities(${u.crm_id})`, { estimatedclosedate: u.proposed_close_date }, { "If-Match": "*" });
+    if (!r.ok) return { error: `Updating the date failed: ${r.error}` };
+    result = `expected close date set to ${u.proposed_close_date}`;
+  } else {
+    result = "nothing to change in Dynamics";
+  }
+
+  const { error: e2 } = await svc.from("deal_status_updates")
+    .update({ handled_at: new Date().toISOString(), handled_by: userId }).eq("id", updateId);
+  if (e2) throw e2;
+  return { ok: true, deal: g.data?.name || u.project_name, result, note_left: u.note || null };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const svc = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
   try {
     // Scheduler (secret) or a manager.
     const secret = req.headers.get("x-sync-secret") || "";
+    let userId: string | null = null;
     if (secret) {
       const { data: expected } = await svc.rpc("crm_sync_secret");
       if (!expected || secret !== expected) return json({ error: "Invalid secret" }, 401);
@@ -248,6 +293,7 @@ Deno.serve(async (req) => {
       if (error || !u?.user) return json({ error: "Sign in first" }, 401);
       const { data: prof } = await svc.from("profiles").select("role").eq("id", u.user.id).maybeSingle();
       if (prof?.role !== "manager") return json({ error: "Managers only" }, 403);
+      userId = u.user.id;
     }
 
     const { data: flag } = await svc.from("app_flags").select("value").eq("key", "crm_writeback_enabled").maybeSingle();
@@ -260,6 +306,11 @@ Deno.serve(async (req) => {
     // deno-lint-ignore no-explicit-any
     const input: any = await req.json().catch(() => ({}));
     if (input?.fill_rep_firms === true) return json(await fillRepFirms(svc, firmById));
+    // A manager's own approval only, never the scheduler.
+    if (typeof input?.apply_deal_update === "string") {
+      if (!userId) return json({ error: "Managers only" }, 403);
+      return json(await applyDealUpdate(svc, input.apply_deal_update, userId));
+    }
 
     const { data: rows, error } = await svc.from("rep_projects")
       .select("*")

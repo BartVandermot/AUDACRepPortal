@@ -306,7 +306,7 @@
     <div class="admin-pointer">A contact a sync couldn't resolve to a rep firm is flagged "Blocking pipeline sync" on the <a href="/crm">Accounts &amp; Contacts</a> page — fix it there by assigning that contact a rep firm.</div>
 
     <div class="dd-sub-title" style="margin-top:22px;">Deal updates from reps</div>
-    <div class="upload-hint">Reps report a won, lost or moved deal on their My territory page. Change the deal in Dynamics, then mark the update as processed. The next sync brings the change into the portal.</div>
+    <div class="upload-hint">Reps report a won, lost or moved deal on their My territory page. <b>Apply to Dynamics</b> closes the deal as won or lost, or moves its expected close date, and marks the update as processed. A rep's note (e.g. "add this dealer") is not applied: do that in Dynamics yourself. The next sync brings the change into the portal.</div>
     <div id="deal-updates"></div>
 
     <div class="dd-sub-title" style="margin-top:22px;" id="lead-followups-title">Lead follow-ups from reps</div>
@@ -1611,8 +1611,21 @@
         <td><span class="status-badge ${u.proposed_status === 'Won' ? 'won' : u.proposed_status === 'Lost' ? 'lost' : 'open'}">${escapeHtml(u.proposed_status === 'Open' ? 'Still open' : u.proposed_status)}</span>${u.proposed_close_date ? ` ${escapeHtml(u.proposed_close_date)}` : ''}</td>
         <td>${escapeHtml(u.note || '')}</td>
         <td>${escapeHtml(u.submitted_by_email || '')}</td>
-        <td><button type="button" class="link-btn" data-handle-update="${u.id}">Mark processed</button></td>
+        <td style="white-space:nowrap;"><button type="button" class="link-btn" data-apply-update="${u.id}" title="${escapeHtml(u.proposed_status === 'Open' ? 'Sets the expected close date in Dynamics' : `Closes the deal as ${u.proposed_status.toLowerCase()} in Dynamics`)}${u.note ? ' — the note is not applied' : ''}">Apply to Dynamics</button><br><button type="button" class="link-btn" data-handle-update="${u.id}">Mark processed</button></td>
       </tr>`).join('')}</tbody></table></div>`;
+    box.querySelectorAll('[data-apply-update]').forEach(btn => btn.addEventListener('click', async () => {
+      const u = rows.find(r => r.id === btn.dataset.applyUpdate);
+      const what = u.proposed_status === 'Open'
+        ? (u.proposed_close_date ? `set the expected close date to ${u.proposed_close_date}` : 'change nothing (no new date)')
+        : `close it as ${u.proposed_status.toUpperCase()}${u.proposed_close_date ? ' on ' + u.proposed_close_date : ''}`;
+      if (!confirm(`“${u.project_name || u.crm_id}”\n\nThis will ${what} in Dynamics.${u.note ? `\n\nThe note is NOT applied, do that yourself:\n“${u.note}”` : ''}`)) return;
+      btn.disabled = true;
+      btn.textContent = 'Sending…';
+      const { data, error: e2 } = await client.functions.invoke('project-writeback', { body: { apply_deal_update: u.id } });
+      const msg = e2 ? e2.message : (data?.error || data?.skipped);
+      if (msg) { alert('Not applied: ' + msg); btn.disabled = false; btn.textContent = 'Apply to Dynamics'; return; }
+      loadDealUpdates();
+    }));
     box.querySelectorAll('[data-handle-update]').forEach(btn => btn.addEventListener('click', async () => {
       btn.disabled = true;
       const { error: e2 } = await client.from('deal_status_updates').update({ handled_at: new Date().toISOString(), handled_by: currentUser.id }).eq('id', btn.dataset.handleUpdate);
