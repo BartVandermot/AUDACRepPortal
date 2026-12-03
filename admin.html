@@ -1234,6 +1234,11 @@
       // certificate get filed under two different months across two uploads.
       // Falls back to the picker only when a row has no Achieved On date at all.
       reportingMonthFrom: 'completion_date',
+      // The education.audac.eu export also lists AUDAC/PVS's own staff (e.g. a
+      // US colleague's certificates filed under "PVS INT CERTIFIED DISTRIBUTOR
+      // APC" with Country = US). They're not rep or dealer training, so those
+      // rows are left out entirely -- see isInternalStaffRow.
+      skipInternalStaff: true,
     },
     {
       source: 'pipeline', label: 'Pipeline', table: 'pipeline_entries',
@@ -1323,6 +1328,18 @@
   function normalize(s) { return String(s).toLowerCase().replace(/[^a-z0-9]/g, ''); }
   function normalizeCompany(s) { return String(s || '').trim().toLowerCase(); }
   function normalizeEmail(s) { return String(s || '').trim().toLowerCase(); }
+
+  // AUDAC/PVS's own people: an internal email domain, or a company name that
+  // is PVS itself ("PVS", "PVS INT CERTIFIED DISTRIBUTOR APC", ...) or AUDAC.
+  // Catches staff who took a training with a private address too.
+  const INTERNAL_EMAIL_DOMAINS = ['pvs.global', 'audac.eu'];
+  function isInternalStaffRow(row, companyIdx, emailIdx) {
+    const email = emailIdx >= 0 ? normalizeEmail(row[emailIdx]) : '';
+    const domain = email.includes('@') ? email.split('@').pop() : '';
+    if (INTERNAL_EMAIL_DOMAINS.includes(domain)) return true;
+    const company = companyIdx >= 0 ? String(row[companyIdx] || '').trim().toLowerCase() : '';
+    return /^pvs\b/.test(company) || /^audac\b/.test(company);
+  }
 
   function allMappingFields(fields) {
     // Flattens compound fields (e.g. person_name -> first/last) into individually mappable leaves.
@@ -2041,6 +2058,7 @@
 
     const distinctCompanies = new Map(); // normalized -> display text
     for (const r of rows) {
+      if (sourceConfig.skipInternalStaff && isInternalStaffRow(r, companyIdx, emailIdx)) continue;
       const res = classifyCompanyResolution(r, companyIdx, emailIdx, accountsByKey, aliasByKey, contactsByEmail);
       if (res.status === 'ask' && !distinctCompanies.has(res.companyKey)) distinctCompanies.set(res.companyKey, res.companyDisplay);
     }
@@ -2141,7 +2159,9 @@
     let noContactMatchCount = 0;
     const requiredFields = sourceConfig.fields.filter(f => f.required && !f.resolutionOnly);
 
+    let skippedInternal = 0;
     rows.forEach((r, i) => {
+      if (sourceConfig.skipInternalStaff && isInternalStaffRow(r, companyIdx, emailIdx)) { skippedInternal++; return; }
       const res = classifyCompanyResolution(r, companyIdx, emailIdx, accountsByKey, aliasByKey, contactsByEmail);
       if (res.status === 'error') { unidentifiableFileRows.push(i + 2); return; }
 
@@ -2315,6 +2335,7 @@
     if (backfilledCount) details.push(`<li>${backfilledCount} already-imported row(s) had <strong>missing details filled in</strong> from this file (e.g. company, email, expiration date)</li>`);
     if (unidentifiableFileRows.length) details.push(`<li>${unidentifiableFileRows.length} row(s) <strong>not imported</strong> — no company or contact match at all (file row${unidentifiableFileRows.length > 1 ? 's' : ''} ${formatSummaryList(unidentifiableFileRows.map(String))})</li>`);
     if (skippedMissingFields) details.push(`<li>${skippedMissingFields} row(s) <strong>not imported</strong> — missing required data</li>`);
+    if (skippedInternal) details.push(`<li>${skippedInternal} row(s) <strong>left out</strong> — AUDAC/PVS staff, not rep training</li>`);
     if (noContactMatchCount) details.push(`<li>${noContactMatchCount} row(s) in this file had an email that <strong>doesn't match any CRM contact yet</strong> — resolved via company name instead; that person likely isn't in CRM yet</li>`);
 
     // Reporting month is assigned per-row (from Achieved On) for sources with
