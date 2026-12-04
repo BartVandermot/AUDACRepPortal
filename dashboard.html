@@ -391,8 +391,14 @@
 
   // ---------- Scorecard ----------
   async function loadFirms() {
-    const { data } = await client.from('rep_firms').select('id, name, territory, states, invited_at, portal_hold_reason').eq('status', 'active').order('name');
-    firmsCache = data || [];
+    // invited_at / portal_hold_reason are manager-only (0080), so they come
+    // through their own function and are merged in here.
+    const [{ data }, { data: portal }] = await Promise.all([
+      client.from('rep_firms').select('id, name, territory, states').eq('status', 'active').order('name'),
+      client.rpc('get_firm_portal_status'),
+    ]);
+    const portalById = new Map((portal || []).map(p => [p.id, p]));
+    firmsCache = (data || []).map(f => ({ ...f, invited_at: portalById.get(f.id)?.invited_at || null, portal_hold_reason: portalById.get(f.id)?.portal_hold_reason || null }));
   }
 
   // Scorecards of earlier months, for the KPI trend lines (fetched once each).
