@@ -237,7 +237,9 @@ async function fillRepFirms(svc: any, firmById: Map<string, { name: string; acco
 // manager approves a won / lost / moved deal a rep reported on My territory.
 // Won or Lost closes the opportunity with the rep's date; Still open with a
 // date moves the estimated close date. The rep's note (free text) is not
-// applied. Then the update is marked processed; the next sync brings it in.
+// applied. Then the update is marked processed, and the portal's copy of the
+// deal is updated right away (2026-12-04) so reps don't see it open until the
+// next nightly sync; that sync overwrites it with Dynamics' own values.
 // deno-lint-ignore no-explicit-any
 async function applyDealUpdate(svc: any, updateId: string, userId: string | null) {
   const { data: u, error } = await svc.from("deal_status_updates").select("*").eq("id", updateId).maybeSingle();
@@ -251,6 +253,8 @@ async function applyDealUpdate(svc: any, updateId: string, userId: string | null
 
   const who = u.submitted_by_email || "the rep";
   let result: string;
+  // deno-lint-ignore no-explicit-any
+  let portal: any = null;
   if (u.proposed_status === "Won" || u.proposed_status === "Lost") {
     const action = u.proposed_status === "Won" ? "WinOpportunity" : "LoseOpportunity";
     // deno-lint-ignore no-explicit-any
@@ -263,10 +267,16 @@ async function applyDealUpdate(svc: any, updateId: string, userId: string | null
     const r = await dv("POST", action, { OpportunityClose: close, Status: u.proposed_status === "Won" ? STATUS_WON : STATUS_LOST });
     if (!r.ok) return { error: `Closing the deal failed: ${r.error}` };
     result = u.proposed_status === "Won" ? "closed as won" : "closed as lost";
+    portal = {
+      status: u.proposed_status,
+      stage: u.proposed_status,
+      actual_close_date: u.proposed_close_date || new Date().toISOString().slice(0, 10),
+    };
   } else if (u.proposed_close_date) {
     const r = await dv("PATCH", `opportunities(${u.crm_id})`, { estimatedclosedate: u.proposed_close_date }, { "If-Match": "*" });
     if (!r.ok) return { error: `Updating the date failed: ${r.error}` };
     result = `expected close date set to ${u.proposed_close_date}`;
+    portal = { expected_close_date: u.proposed_close_date };
   } else {
     result = "nothing to change in Dynamics";
   }
@@ -274,6 +284,12 @@ async function applyDealUpdate(svc: any, updateId: string, userId: string | null
   const { error: e2 } = await svc.from("deal_status_updates")
     .update({ handled_at: new Date().toISOString(), handled_by: userId }).eq("id", updateId);
   if (e2) throw e2;
+  // Dynamics is already changed; a failure here only means the portal shows
+  // the old state until the nightly sync, so it doesn't fail the request.
+  if (portal) {
+    const { error: e3 } = await svc.from("pipeline_entries").update(portal).eq("crm_id", u.crm_id);
+    if (e3) console.error("Portal update after apply failed", e3.message);
+  }
   return { ok: true, deal: g.data?.name || u.project_name, result, note_left: u.note || null };
 }
 
