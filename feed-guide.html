@@ -38,7 +38,7 @@
     <h2>How it works</h2>
     <ul>
       <li><b>Your CRM calls us; we never log in to your CRM.</b> We don't ask for, and don't store, any password or token of your CRM.</li>
-      <li><b>One API key for your firm</b>, made by AUDAC and sent to you separately. It can only add and update your own firm's AUDAC records; it can't read anything. Keep it in your CRM's secure settings, never in a URL. If it leaks, ask AUDAC to revoke it and you get a new one.</li>
+      <li><b>One API key for your firm</b>, made by AUDAC and sent to you separately. It can only add and update your own firm's AUDAC records. The only thing it can ever read is the list of leads AUDAC forwarded to your firm, and only when that is turned on for your key. Keep it in your CRM's secure settings, never in a URL. If it leaks, ask AUDAC to revoke it and you get a new one.</li>
       <li><b>Only send AUDAC records.</b> Filter in your CRM (for example a Brand field, an "AUDAC" tag or the subject). If you send a <code>brand</code> field, records whose brand isn't AUDAC are skipped.</li>
       <li><b>Your record id is the key.</b> Sending the same id again updates the record, it never creates a second one. Send <code>"deleted": true</code> with the id to remove it.</li>
       <li><b>Nothing is guessed.</b> If we can't find the company among your firm's accounts, or your rep already logged the same visit in the portal, AUDAC reviews it first instead of adding a duplicate.</li>
@@ -93,6 +93,25 @@ Content-Type: application/json</pre>
       <tr><td><code>sales_person</code>, <code>products</code>, <code>notes</code>, <code>created_date</code></td><td>Optional.</td></tr>
       <tr><td><code>deleted</code></td><td><code>true</code> when the deal was deleted or is no longer an AUDAC deal.</td></tr>
     </tbody></table></div>
+  </section>
+
+  <section>
+    <h2>Leads from AUDAC, and what you did with them</h2>
+    <p>Only when AUDAC turned on <b>leads</b> for your key. AUDAC forwards the leads in your territory to your firm; your CRM can fetch them, so they don't have to be typed over from an e-mail, and report back what happened.</p>
+    <h3>Fetch your leads</h3>
+    <pre>{ "type": "get_leads", "days": 30 }</pre>
+    <p style="margin-top:12px;">Returns the leads forwarded to your firm in the last <code>days</code> (1–365, default 30): the same list your reps see on the portal's Home page. Run it once a day, for example as a Zoho scheduled function, and create a Lead in your CRM for every <code>id</code> you don't have yet. Store the AUDAC lead <code>id</code> on that lead: you need it to report back. At most 60 fetches per hour.</p>
+    <pre>{ "ok": true, "days": 30, "leads": [
+  { "id": "89365033-…", "created_on": "2026-12-02T14:05:00Z",
+    "full_name": "Jane Smith", "company": "Lincoln High School", "email": "…", "phone": "…",
+    "city": "Omaha", "state": "NE", "zip": "68102", "country": "US",
+    "subject": "Ceiling speakers for 12 classrooms", "description": "…", "source": "Website",
+    "follow_up": true, "outcome": null, "outcome_note": null, "outcome_at": null } ] }</pre>
+    <p style="margin-top:12px;"><code>follow_up: false</code> means the lead is for your information only; AUDAC doesn't expect a report on it. Please treat this data like your own customer data: these people asked AUDAC to be contacted about AUDAC products.</p>
+    <h3>Report back</h3>
+    <pre>{ "type": "lead_followup", "lead_id": "89365033-…", "status": "Contacted",
+  "note": "Called, site visit next week", "rep_email": "rep@yourfirm.com" }</pre>
+    <p style="margin-top:12px;">Send it when the lead's status changes in your CRM (a workflow rule on Leads). <code>status</code> may be one of ours, <code>contacted</code>, <code>meeting</code>, <code>project</code> or <code>not_relevant</code>, or your own status name: "Attempted to Contact" and "Pre-Qualified" count as contacted, "Converted" as project, "Junk Lead", "Lost Lead" and "Not Qualified" as not relevant, and "Not Contacted" is skipped. Sending the same status again changes nothing. Several at once: <code>{ "lead_followups": [ … ] }</code>.</p>
   </section>
 
   <section>
