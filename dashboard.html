@@ -319,7 +319,7 @@
 <nav class="bottom-nav glass-floating" id="app-bottom-nav" aria-label="Main menu"></nav>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js" integrity="sha384-uteMfOloLDGt042uDz+xHGF3ym63/WQ6rFq7murQRG8Ih7QrXGEGNtWd8688sb4O" crossorigin="anonymous"></script>
-<script src="/assets/audac-shell.js?v=17d6cf55"></script>
+<script src="/assets/audac-shell.js?v=e2f4eb78"></script>
 <script src="/assets/audac-data.js?v=3934996a"></script>
 <script src="/assets/audac-sync.js?v=00c3dc32"></script>
 <script src="/assets/audac-push.js?v=65f76408"></script>
@@ -1535,7 +1535,7 @@
   let ops = null;
   const NOT_ASSIGNABLE = new Set(['Independent Rep Firm', 'Competitor', 'Supplier']);
   async function loadOpsData() {
-    const [accts, zips, blocking, manualContacts, reps, skipped, lastPipe, lastEdu, sellAny, lastRuns, lastOkRun, lastEduBatch, dealUpdates, usage, leadWins, leadRows, leadFus, openQuestions] = await Promise.all([
+    const [accts, zips, blocking, manualContacts, reps, skipped, lastPipe, lastEdu, sellAny, lastRuns, lastOkRun, lastEduBatch, dealUpdates, usage, leadWins, leadRows, leadFus, openQuestions, feedOpen] = await Promise.all([
       AudacData.all(client.from('crm_accounts').select('name_key, source, rep_firm_id, relationship_type, state_code, country_code, is_active, last_synced_at').order('external_id')),
       client.from('rep_firm_zip_ranges').select('state_code'),
       client.from('crm_contacts').select('external_id', { count: 'exact', head: true }).eq('blocks_pipeline_sync', true),
@@ -1555,6 +1555,7 @@
       AudacData.all(client.from('crm_leads').select('external_id, rep_firm_id, created_on, full_name, company, city, state_code, crm_status_reason, route:crm_lead_route').order('external_id')),
       AudacData.all(client.from('lead_followups').select('id, lead_external_id, rep_firm_id, outcome, note, created_at, submitted_by_name').order('created_at', { ascending: false }).order('id')),
       client.from('rep_questions').select('id', { count: 'exact', head: true }).eq('status', 'open'),
+      client.rpc('rep_feed_open_count'),
     ]);
     {
       const latest = new Map(), byLead = new Map();
@@ -1623,6 +1624,7 @@
       lastEduImport: maxIso(lastEduBatch.data?.[0]?.created_at, lastEdu.data?.[0]?.uploaded_at),
       selloutInUse: (sellAny.count || 0) > 0,
       dealUpdates: dealUpdates.count || 0,
+      feedOpen: feedOpen.data || 0,
       openQuestions: openQuestions.count || 0,
       // Newest report per lead; "not interested" needs nothing in Dynamics (Forwarded = already disqualified).
       leadWins: (() => { const m = new Map(); (leadWins.data || []).forEach(f => { if (!m.has(f.lead_external_id)) m.set(f.lead_external_id, f.outcome); }); return [...m.values()].filter(o => o !== 'not_relevant').length; })(),
@@ -1681,6 +1683,11 @@
       state: 'off', main: `<b class="ops-count">${plural(ops.unassignedNoState, 'US account')}</b> without a state in Dynamics`,
       sub: 'No State and no usable ZIP, so no rep firm can be found. Fill in the address in Dynamics; the next sync places them.',
       href: '/crm?view=nostate', action: 'List',
+    });
+    if (ops.feedOpen) items.push({
+      state: 'todo', main: `<b class="ops-count">${plural(ops.feedOpen, 'CRM feed record')}</b> to review`,
+      sub: 'Sent by a rep firm’s own CRM but not added yet: unknown company, or the visit may already be in the portal.',
+      href: '/feeds', action: 'Review',
     });
     if (ops.dealUpdates) items.push({
       state: 'todo', main: `<b class="ops-count">${plural(ops.dealUpdates, 'deal update')}</b> from reps to process`,

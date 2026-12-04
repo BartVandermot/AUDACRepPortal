@@ -67,6 +67,14 @@
     {
       "source": "/history",
       "destination": "/history.html"
+    },
+    {
+      "source": "/feeds",
+      "destination": "/feeds.html"
+    },
+    {
+      "source": "/feed-guide",
+      "destination": "/feed-guide.html"
     }
   ],
   "headers": [

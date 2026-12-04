@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0c0e">
+<title>AUDAC Rep Portal — CRM feed guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
+<link rel="stylesheet" href="/assets/audac-ui.css?v=e4e7bc94">
+<style>
+  body { background: var(--color-bg); }
+  .doc { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; display: grid; gap: 28px; }
+  .doc header img { height: 28px; }
+  .doc h1 { font-size: 28px; line-height: 34px; margin: 16px 0 8px; text-wrap: balance; }
+  .doc h2 { font-size: 19px; line-height: 26px; margin: 0 0 10px; }
+  .doc h3 { font-size: 15px; margin: 18px 0 8px; }
+  .doc p, .doc li { font-size: 15px; line-height: 23px; color: var(--color-text-secondary); max-width: 72ch; }
+  .doc p b, .doc li b { color: var(--color-text-primary); }
+  .doc > * { min-width: 0; }
+  .doc section { padding: 24px; border-radius: var(--radius-tile); background: var(--color-bg-raised); border: 1px solid var(--color-border); }
+  pre { margin: 10px 0 0; padding: 14px 16px; background: var(--color-input); border: 1px solid var(--color-border); border-radius: 10px; overflow-x: auto; font-size: 13px; line-height: 19px; color: var(--color-text-primary); }
+  code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+  table.detail td:first-child code { white-space: nowrap; color: var(--color-gold-light); }
+  .req { color: var(--color-warning); font-size: 12px; font-weight: 650; }
+</style>
+</head>
+<body>
+<div class="doc">
+  <header>
+    <img src="/assets/audac-logo.webp?v=29bf3c15" alt="AUDAC">
+    <h1>Send your AUDAC activities and projects from your CRM</h1>
+    <p>For the CRM admin of an AUDAC rep firm. Your CRM (Zoho, HubSpot, Salesforce, or anything that can make a web request) sends the AUDAC visits and projects your team already logs to the AUDAC Rep Portal. Your reps then don't have to log them twice.</p>
+  </header>
+
+  <section>
+    <h2>How it works</h2>
+    <ul>
+      <li><b>Your CRM calls us; we never log in to your CRM.</b> We don't ask for, and don't store, any password or token of your CRM.</li>
+      <li><b>One API key for your firm</b>, made by AUDAC and sent to you separately. It can only add and update your own firm's AUDAC records; it can't read anything. Keep it in your CRM's secure settings, never in a URL. If it leaks, ask AUDAC to revoke it and you get a new one.</li>
+      <li><b>Only send AUDAC records.</b> Filter in your CRM (for example a Brand field, an "AUDAC" tag or the subject). If you send a <code>brand</code> field, records whose brand isn't AUDAC are skipped.</li>
+      <li><b>Your record id is the key.</b> Sending the same id again updates the record, it never creates a second one. Send <code>"deleted": true</code> with the id to remove it.</li>
+      <li><b>Nothing is guessed.</b> If we can't find the company among your firm's accounts, or your rep already logged the same visit in the portal, AUDAC reviews it first instead of adding a duplicate.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>The request</h2>
+    <pre>POST https://dhabmvpngjgrepyklius.supabase.co/functions/v1/rep-feed
+X-Api-Key: audac_…your key…
+Content-Type: application/json</pre>
+    <p style="margin-top:12px;">Send one record, or up to 200 at once:</p>
+    <pre>{ "type": "activity", "id": "4876000000123456", "date": "2026-12-03", "company": "Acme AV Inc.", ... }
+
+{ "activities": [ { ... }, { ... } ], "projects": [ { ... } ] }</pre>
+    <p style="margin-top:12px;">To check your key without writing anything: <code>{ "type": "ping" }</code>. If your tool can't set headers, put the key in the body as <code>"api_key"</code>, or as an <code>Authorization: Bearer</code> header. Simple webhooks that post form fields (<code>type=activity&amp;id=…&amp;date=…</code>) work too.</p>
+    <p>Limits: 200 records per call, 2,000 per hour, 1 MB per call.</p>
+  </section>
+
+  <section>
+    <h2>Activity fields</h2>
+    <p>A completed visit, call, demo or training about AUDAC. Visits planned for a later date wait and are added on their day.</p>
+    <div class="table-scroll"><table class="detail"><thead><tr><th>Field</th><th>What</th></tr></thead><tbody>
+      <tr><td><code>id</code> <span class="req">required</span></td><td>The record id in your CRM.</td></tr>
+      <tr><td><code>date</code> <span class="req">required</span></td><td>Day of the visit, <code>YYYY-MM-DD</code> (a full date-time also works).</td></tr>
+      <tr><td><code>company</code> <span class="req">required</span></td><td>The company visited, as named in your CRM. We match it to your firm's accounts (case, punctuation and Inc/LLC don't matter).</td></tr>
+      <tr><td><code>activity_type</code></td><td>One of: Brand Introduction, Demo, Online Demo, Follow Up, Lunch &amp; Learn, Dealer Training, Other. Your own names are mapped where we can ("Product demo" → Demo, "Webinar" → Online Demo); anything else becomes Other.</td></tr>
+      <tr><td><code>contact_type</code></td><td>Dealer, Consultant or End User. If empty, we take it from the account type.</td></tr>
+      <tr><td><code>contact_name</code>, <code>contact_email</code></td><td>The person you met; linked to the contact when we know them.</td></tr>
+      <tr><td><code>rep_email</code>, <code>rep_name</code></td><td>Who logged it. With the rep's portal e-mail address it counts as theirs; otherwise it counts for your firm.</td></tr>
+      <tr><td><code>subject</code></td><td>Topic or opportunity, one line.</td></tr>
+      <tr><td><code>notes</code></td><td>The visit notes.</td></tr>
+      <tr><td><code>solution_feedback</code>, <code>competitive_feedback</code></td><td>Optional: feedback on AUDAC solutions, and on competitors seen.</td></tr>
+      <tr><td><code>demo_gear_used</code></td><td><code>true</code> when AUDAC demo gear was used.</td></tr>
+      <tr><td><code>brand</code></td><td>Optional filter: records whose brand doesn't contain "AUDAC" are skipped.</td></tr>
+      <tr><td><code>deleted</code></td><td><code>true</code> to remove the activity with this id.</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section>
+    <h2>Project fields</h2>
+    <p>AUDAC opportunities in your pipeline. They appear on My territory next to the projects registered with AVL. Sending a project does <b>not</b> register it: registration and the dealer discount only go through AVL's website.</p>
+    <div class="table-scroll"><table class="detail"><thead><tr><th>Field</th><th>What</th></tr></thead><tbody>
+      <tr><td><code>id</code> <span class="req">required</span></td><td>The deal or opportunity id in your CRM.</td></tr>
+      <tr><td><code>name</code> <span class="req">required</span></td><td>Project name.</td></tr>
+      <tr><td><code>dealer</code></td><td>The dealer or integrator on the project.</td></tr>
+      <tr><td><code>location</code></td><td>City, state.</td></tr>
+      <tr><td><code>stage</code></td><td>Your stage name.</td></tr>
+      <tr><td><code>status</code></td><td>Open, Won or Lost. If empty, a stage containing "won" or "lost" sets it.</td></tr>
+      <tr><td><code>amount</code></td><td>AUDAC value in USD.</td></tr>
+      <tr><td><code>close_date</code></td><td>Expected close date, <code>YYYY-MM-DD</code>.</td></tr>
+      <tr><td><code>sales_person</code>, <code>products</code>, <code>notes</code>, <code>created_date</code></td><td>Optional.</td></tr>
+      <tr><td><code>deleted</code></td><td><code>true</code> when the deal was deleted or is no longer an AUDAC deal.</td></tr>
+    </tbody></table></div>
+  </section>
+
+  <section>
+    <h2>The answer</h2>
+    <p>Every call answers with what happened to each record, so your CRM can log it:</p>
+    <pre>{ "ok": true, "firm": "Your firm",
+  "summary": { "created": 1, "review": 1 },
+  "results": [
+    { "type": "activity", "id": "4876000000123456", "result": "created", "company_linked": true, "rep_linked": true },
+    { "type": "activity", "id": "4876000000123999", "result": "review", "reason": "unknown_company" }
+  ] }</pre>
+    <ul>
+      <li><code>created</code>, <code>updated</code>, <code>unchanged</code>, <code>deleted</code>: done.</li>
+      <li><code>review</code>: AUDAC checks it first (unknown company, or the visit may already be in the portal). Nothing for you to do.</li>
+      <li><code>waiting</code>: dated in the future; added on that day.</li>
+      <li><code>skipped</code>: not an AUDAC record, or nothing to delete.</li>
+      <li><code>rejected</code>: see <code>message</code>, fix the data and send it again.</li>
+    </ul>
+    <p>HTTP 401 means the key is wrong or revoked; 429 means too many records this hour.</p>
+  </section>
+
+  <section>
+    <h2>Zoho CRM example</h2>
+    <p>A workflow rule on <b>Meetings</b> (or Calls, Tasks), "when a record is created or edited", with your AUDAC criteria, and a <b>Function</b> action with one argument <code>eventId</code> = the Meeting Id. Store the key in a Zoho variable rather than in the code. Field names differ per Zoho setup; adjust them to yours.</p>
+    <pre>ev = zoho.crm.getRecordById("Events", eventId);
+rec = Map();
+rec.put("type", "activity");
+rec.put("id", eventId.toString());
+rec.put("date", ev.get("Start_DateTime").toString().subString(0, 10));
+if (ev.get("What_Id") != null) { rec.put("company", ev.get("What_Id").get("name")); }
+if (ev.get("Who_Id") != null) { rec.put("contact_name", ev.get("Who_Id").get("name")); }
+rec.put("rep_email", ev.get("Owner").get("email"));
+rec.put("rep_name", ev.get("Owner").get("name"));
+rec.put("activity_type", ev.get("Event_Title"));
+rec.put("subject", ev.get("Event_Title"));
+rec.put("notes", ev.get("Description"));
+resp = invokeurl
+[
+  url: "https://dhabmvpngjgrepyklius.supabase.co/functions/v1/rep-feed"
+  type: POST
+  parameters: rec.toString()
+  headers: {"X-Api-Key": zoho.crm.getOrgVariable("audac_api_key"), "Content-Type": "application/json"}
+];
+info resp;</pre>
+    <p style="margin-top:12px;">Do the same on <b>Deals</b> for projects (<code>"type": "project"</code>, with <code>name</code>, <code>stage</code>, <code>amount</code>, <code>close_date</code>…). If your Zoho edition can run a workflow when a record is deleted, send <code>{"type": "activity", "id": …, "deleted": true}</code> from there.</p>
+    <p>To load history once, you can send older records in batches of up to 200 with the <code>"activities"</code> list.</p>
+  </section>
+
+  <section>
+    <h2>Test it</h2>
+    <pre>curl -X POST https://dhabmvpngjgrepyklius.supabase.co/functions/v1/rep-feed \
+  -H "X-Api-Key: audac_…" -H "Content-Type: application/json" \
+  -d '{"type":"ping"}'</pre>
+    <p style="margin-top:12px;">Questions: your AUDAC contact.</p>
+  </section>
+</div>
+</body>
+</html>

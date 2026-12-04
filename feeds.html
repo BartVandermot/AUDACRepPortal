@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0c0e">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<title>AUDAC Rep Portal — CRM feeds</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
+<link rel="stylesheet" href="/assets/audac-ui.css?v=e4e7bc94">
+<style>
+  /* Page-specific layout only -- tokens and components come from /assets/audac-ui.css */
+  .card { padding: var(--space-6); margin-bottom: var(--space-5); }
+  .card h2 { font-size: 16px; line-height: 22px; font-weight: 650; margin: 0 0 var(--space-2); }
+  .intro { font-size: 14px; line-height: 21px; color: var(--color-text-secondary); margin: 0 0 var(--space-4); max-width: 75ch; }
+  .endpoint { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; background: var(--color-input); border: 1px solid var(--color-border); border-radius: 8px; padding: 8px 12px; overflow-wrap: anywhere; }
+  .row { align-items: flex-end; gap: var(--space-3); flex-wrap: wrap; }
+  .newkey { margin-top: var(--space-4); }
+  .newkey code { display: block; margin: var(--space-2) 0; font-size: 14px; overflow-wrap: anywhere; }
+  table.detail td.num, table.detail th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .pill { display: inline-block; font-size: 12px; font-weight: 650; padding: 3px 10px; border-radius: 999px; white-space: nowrap; border: 1px solid transparent; }
+  .pill.ok { color: var(--color-success); background: rgba(113,198,139,0.08); border-color: rgba(113,198,139,0.22); }
+  .pill.warn { color: var(--color-warning); background: rgba(232,182,91,0.08); border-color: rgba(232,182,91,0.22); }
+  .pill.off { color: var(--color-text-muted); border-color: var(--color-border); }
+  .items { display: grid; gap: var(--space-4); }
+  .item { padding: var(--space-5); border-radius: var(--radius-tile); background: var(--color-bg-raised); border: 1px solid var(--color-border); display: grid; gap: var(--space-3); }
+  .item-head { display: flex; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; }
+  .item-head b { font-size: 15px; }
+  .item-meta { font-size: 13px; color: var(--color-text-muted); }
+  .compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-3); }
+  .compare > div { font-size: 14px; line-height: 20px; padding: var(--space-3) var(--space-4); border-radius: 10px; background: var(--color-surface); }
+  .compare .lbl { font-size: 12px; font-weight: 650; letter-spacing: .6px; text-transform: uppercase; color: var(--color-text-secondary); margin-bottom: 4px; }
+  .item-actions { display: flex; gap: var(--space-3); flex-wrap: wrap; align-items: flex-end; }
+  .pick { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: flex-end; }
+  .pick input { min-width: 220px; }
+  .pick select { min-width: 260px; }
+  .empty { color: var(--color-text-muted); font-size: 14px; }
+  .small { font-size: 13px; color: var(--color-text-secondary); }
+</style>
+</head>
+<body>
+
+<div class="app-shell">
+<aside class="sidebar glass-floating" id="app-sidebar" aria-label="Main menu"></aside>
+<div class="app-content">
+<header class="topbar">
+  <h1>CRM feeds</h1>
+  <span class="spacer"></span>
+  <button type="button" class="icon-btn mobile-only" id="mobile-signout" aria-label="Sign out" title="Sign out"></button>
+</header>
+
+<main class="page">
+  <div id="gate" class="notice info">Loading…</div>
+
+  <div id="app" hidden>
+    <div id="error-banner" class="notice error" hidden></div>
+
+    <div class="card surface-card--elevated">
+      <p class="eyebrow">Connections</p>
+      <h2>Rep firms' own CRMs</h2>
+      <p class="intro">A rep firm's CRM (Zoho, HubSpot, Salesforce…) can send its AUDAC visits and projects straight to the portal, so nobody types them twice. Their CRM calls us with a key you make here; we never get a password to their CRM. Each key only writes, and only for its own firm. Records we can't place safely wait below for you.</p>
+      <div class="endpoint" id="endpoint"></div>
+      <p class="small" style="margin-top:8px;">Setup guide for their CRM admin: <a href="/feed-guide" target="_blank" rel="noopener">audac-rep-portal.vercel.app/feed-guide</a></p>
+    </div>
+
+    <div class="card">
+      <h2>To review <span class="pill warn" id="review-count" hidden></span></h2>
+      <p class="intro">Not added yet. <b>Unknown company</b>: pick the right account, or add it without a link. <b>May already be in the portal</b>: the rep also logged a visit to this company on the same day. Choose "Same visit" to link them (later changes in their CRM then update that entry), or "Different visit" to add it too.</p>
+      <div class="items" id="review-list"></div>
+    </div>
+
+    <div class="card">
+      <h2>Waiting for their date</h2>
+      <p class="intro">Visits planned in their CRM for a later day. They're added automatically on that day (06:15 UTC), unless they're deleted or moved before.</p>
+      <div id="waiting-list"></div>
+    </div>
+
+    <div class="card">
+      <h2>API keys</h2>
+      <p class="intro">Make one key per firm and CRM. The key is shown once: send it to the firm's CRM admin in a separate message, not in the same mail as the guide. Revoke it when they change CRM or the firm stops.</p>
+      <div class="table-scroll"><table class="detail"><thead><tr><th>Firm</th><th>Name</th><th>Key</th><th>Made</th><th>Last used</th><th>Status</th><th></th></tr></thead><tbody id="keys-body"></tbody></table></div>
+      <div class="row" style="margin-top:16px;">
+        <div class="field"><label for="key-firm">Firm</label><select id="key-firm"></select></div>
+        <div class="field"><label for="key-label">Name</label><input id="key-label" type="text" value="Zoho CRM" maxlength="80"></div>
+        <div class="field"><label for="key-source">CRM</label>
+          <select id="key-source"><option value="zoho">Zoho</option><option value="hubspot">HubSpot</option><option value="salesforce">Salesforce</option><option value="quickrep">QuickRep</option><option value="other">Other</option></select></div>
+        <button type="button" class="button-primary" id="key-create">Make key</button>
+      </div>
+      <div id="new-key" class="notice info newkey" hidden></div>
+    </div>
+
+    <div class="card">
+      <h2>Recent calls</h2>
+      <p class="intro">The last 50 deliveries from rep CRMs, with what happened to each record.</p>
+      <div class="table-scroll"><table class="detail"><thead><tr><th>When</th><th>Firm</th><th>Key</th><th class="num">Records</th><th>Result</th></tr></thead><tbody id="calls-body"></tbody></table></div>
+    </div>
+  </div>
+</main>
+</div>
+</div>
+<nav class="bottom-nav glass-floating" id="app-bottom-nav" aria-label="Main menu"></nav>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js" integrity="sha384-uteMfOloLDGt042uDz+xHGF3ym63/WQ6rFq7murQRG8Ih7QrXGEGNtWd8688sb4O" crossorigin="anonymous"></script>
+<script src="/assets/audac-shell.js?v=e2f4eb78"></script>
+<script>
+  const SUPABASE_URL = 'https://dhabmvpngjgrepyklius.supabase.co';
+  const SUPABASE_ANON_KEY = 'sb_publishable_VfFVm2fmNOwh0HV8vH_Ogw_WypqXEWn';
+  const ENDPOINT = SUPABASE_URL + '/functions/v1/rep-feed';
+  const client = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+  const fmtTime = (d) => d ? new Date(d).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+  const REASONS = {
+    unknown_company: 'Unknown company',
+    possible_duplicate: 'May already be in the portal',
+    month_closed: 'Month already finalized',
+    future_date: 'Planned for later',
+  };
+  const RESULT_LABELS = { created: 'added', updated: 'updated', unchanged: 'unchanged', deleted: 'deleted', review: 'to review',
+    waiting: 'waiting', ignored: 'ignored', skipped: 'skipped', rejected: 'rejected' };
+  let data = { keys: [], items: [], calls: [] };
+  let firms = [];
+
+  function showError(msg) { const b = $('error-banner'); b.textContent = msg; b.hidden = false; window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  function clearError() { $('error-banner').hidden = true; }
+
+  AudacShell.mount('feeds', { nav: 'manager' });
+  const signOut = async () => { await client.auth.signOut(); window.location.href = '/login'; };
+  AudacShell.onSignOut(signOut);
+  $('mobile-signout').innerHTML = AudacShell.icon('out');
+  $('mobile-signout').addEventListener('click', signOut);
+
+  async function init() {
+    const { data: { session } } = await client.auth.getSession();
+    if (!session) { $('gate').innerHTML = 'Sign in first. <a href="/login">Sign in</a>'; return; }
+    const { data: profile } = await client.from('profiles').select('full_name, role').eq('id', session.user.id).maybeSingle();
+    if (profile?.role !== 'manager') { $('gate').textContent = 'CRM feeds are for AUDAC managers.'; return; }
+    AudacShell.setUser({ name: profile.full_name || session.user.email, sub: 'AUDAC manager' });
+    const { data: f } = await client.from('rep_firms').select('id, name').eq('status', 'active').order('name');
+    firms = f || [];
+    $('key-firm').innerHTML = '<option value="" disabled selected>Select a firm</option>' + firms.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+    $('endpoint').textContent = 'POST ' + ENDPOINT;
+    $('gate').hidden = true;
+    $('app').hidden = false;
+    await load();
+  }
+
+  async function load() {
+    const { data: d, error } = await client.rpc('get_rep_feed_overview');
+    if (error) { showError('Could not load: ' + error.message); return; }
+    data = d || data;
+    renderKeys(); renderItems(); renderCalls();
+  }
+
+  function renderKeys() {
+    $('keys-body').innerHTML = data.keys.length ? data.keys.map(k => `<tr>
+      <td>${esc(k.firm)}</td><td>${esc(k.label)} <span class="small">(${esc(k.source)})</span></td>
+      <td><code>${esc(k.key_prefix)}…</code></td><td>${fmtDate(k.created_at)}</td>
+      <td>${k.last_used_at ? fmtTime(k.last_used_at) : '<span class="small">never</span>'}</td>
+      <td>${k.revoked_at ? `<span class="pill off">Revoked ${fmtDate(k.revoked_at)}</span>` : '<span class="pill ok">Active</span>'}</td>
+      <td>${k.revoked_at ? '' : `<button type="button" class="link-btn" data-revoke="${k.id}">Revoke</button>`}</td></tr>`).join('')
+      : '<tr><td colspan="7" class="empty">No keys yet.</td></tr>';
+  }
+
+  function itemSummary(p) {
+    const bits = [p.date && fmtDate(p.date), p.activity_type, p.rep_email || p.rep_name].filter(Boolean).map(esc);
+    const text = [p.subject || p.topic, p.notes || p.description].filter(Boolean).join(' — ');
+    return `<div><div class="lbl">From their CRM</div><b>${esc(p.company || p.account_name || p.account || '(no company)')}</b>${p.contact_name ? ' · ' + esc(p.contact_name) : ''}<br>${bits.join(' · ')}${text ? `<br><span class="small">${esc(text.slice(0, 300))}</span>` : ''}</div>`;
+  }
+
+  function renderItems() {
+    const open = data.items.filter(i => i.status === 'open');
+    const waiting = data.items.filter(i => i.status === 'waiting');
+    $('review-count').hidden = !open.length;
+    $('review-count').textContent = open.length;
+    $('review-list').innerHTML = open.length ? open.map(i => {
+      const p = i.payload || {};
+      const rel = i.related;
+      let actions = '';
+      if (i.reason === 'unknown_company') {
+        actions = `<div class="pick">
+            <div class="field"><label for="q-${i.id}">Find the company</label><input id="q-${i.id}" type="search" data-search="${i.id}" data-firm="${i.firm_id}" value="${esc(p.company || p.account_name || '')}"></div>
+            <div class="field"><label for="s-${i.id}">Account</label><select id="s-${i.id}"><option value="">Type to search…</option></select></div>
+            <button type="button" class="button-primary" data-act="add-pick" data-id="${i.id}">Add with this company</button>
+          </div>
+          <button type="button" class="button-secondary" data-act="add" data-id="${i.id}">Add without a company link</button>
+          <button type="button" class="link-btn" data-act="ignore" data-id="${i.id}">Ignore</button>`;
+      } else if (i.reason === 'possible_duplicate') {
+        actions = `${rel && !rel.source ? `<button type="button" class="button-primary" data-act="link" data-id="${i.id}">Same visit: link them</button>` : ''}
+          <button type="button" class="button-secondary" data-act="add" data-id="${i.id}">Different visit: add it</button>
+          <button type="button" class="link-btn" data-act="ignore" data-id="${i.id}">Ignore</button>`;
+      } else {
+        actions = `<button type="button" class="button-secondary" data-act="add" data-id="${i.id}">Try again</button>
+          <button type="button" class="link-btn" data-act="ignore" data-id="${i.id}">Ignore</button>`;
+      }
+      return `<div class="item">
+        <div class="item-head"><b>${esc(i.firm)}</b><span class="pill warn">${esc(REASONS[i.reason] || i.reason)}</span>
+          <span class="item-meta">${esc(i.source)} record ${esc(i.source_id)} · received ${fmtTime(i.received_at)}</span></div>
+        <div class="compare">${itemSummary(p)}${rel ? `<div><div class="lbl">Already in the portal</div><b>${esc(rel.account_name)}</b><br>${esc(fmtDate(rel.entry_date))} · ${esc(rel.activity_type)}${rel.created_by_email ? ' · ' + esc(rel.created_by_email) : ''}${rel.topic ? `<br><span class="small">${esc(rel.topic.slice(0, 200))}</span>` : ''}${rel.source ? `<br><span class="small">From ${esc(rel.source)}</span>` : ''}</div>` : ''}</div>
+        ${i.detail && i.reason !== 'possible_duplicate' ? `<div class="small">${esc(i.detail)}</div>` : ''}
+        <div class="item-actions">${actions}</div>
+      </div>`;
+    }).join('') : '<p class="empty">Nothing to review.</p>';
+
+    $('waiting-list').innerHTML = waiting.length ? `<div class="table-scroll"><table class="detail"><thead><tr><th>Date</th><th>Firm</th><th>Company</th><th>Type</th><th>Rep</th><th></th></tr></thead><tbody>${
+      waiting.map(i => { const p = i.payload || {}; return `<tr><td>${fmtDate(p.date)}</td><td>${esc(i.firm)}</td><td>${esc(p.company || p.account_name || '')}</td><td>${esc(p.activity_type || '')}</td><td>${esc(p.rep_email || p.rep_name || '')}</td><td><button type="button" class="link-btn" data-act="ignore" data-id="${i.id}">Ignore</button></td></tr>`; }).join('')
+    }</tbody></table></div>` : '<p class="empty">Nothing planned.</p>';
+
+    // Prefill the company search with what their CRM sent.
+    document.querySelectorAll('[data-search]').forEach(inp => searchAccounts(inp));
+  }
+
+  function renderCalls() {
+    $('calls-body').innerHTML = data.calls.length ? data.calls.map(c => {
+      const s = Object.entries(c.summary || {}).map(([k, n]) => `${n} ${RESULT_LABELS[k] || k}`).join(', ');
+      const probs = (c.problems || []).map(p => `${esc(p.type)} ${esc(p.id || '?')}: ${esc(p.message || '')}`).join('<br>');
+      return `<tr><td>${fmtTime(c.received_at)}</td><td>${esc(c.firm)}</td><td>${esc(c.key)}</td><td class="num">${c.items}</td><td>${esc(s)}${probs ? `<br><span class="small">${probs}</span>` : ''}</td></tr>`;
+    }).join('') : '<tr><td colspan="5" class="empty">No calls yet.</td></tr>';
+  }
+
+  let searchTimer = null;
+  async function searchAccounts(inp) {
+    const id = inp.dataset.search;
+    const q = inp.value.trim();
+    const sel = $('s-' + id);
+    if (q.length < 2) { sel.innerHTML = '<option value="">Type to search…</option>'; return; }
+    const { data: rows, error } = await client.rpc('search_crm_accounts', { p_query: q, p_firm_id: inp.dataset.firm, p_limit: 15 });
+    if (error) { sel.innerHTML = `<option value="">${esc(error.message)}</option>`; return; }
+    sel.innerHTML = (rows || []).length
+      ? rows.map(r => `<option value="${esc(r.external_id)}">${esc(r.name)}${r.city ? ' · ' + esc(r.city) : ''}${r.state_code ? ', ' + esc(r.state_code) : ''}</option>`).join('')
+      : '<option value="">No account found under this firm</option>';
+  }
+
+  document.addEventListener('input', (e) => {
+    const inp = e.target.closest('[data-search]');
+    if (!inp) return;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => searchAccounts(inp), 250);
+  });
+
+  document.addEventListener('click', async (e) => {
+    const rv = e.target.closest('[data-revoke]');
+    if (rv) {
+      const k = data.keys.find(x => x.id === rv.dataset.revoke);
+      if (!confirm(`Revoke the key "${k?.label}" for ${k?.firm}? Their CRM can no longer send anything with it.`)) return;
+      rv.disabled = true;
+      const { error } = await client.rpc('revoke_rep_api_key', { p_id: rv.dataset.revoke });
+      if (error) { showError(error.message); rv.disabled = false; return; }
+      await load();
+      return;
+    }
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    clearError();
+    const id = b.dataset.id;
+    let action = b.dataset.act, account = null;
+    if (action === 'add-pick') {
+      account = $('s-' + id).value;
+      if (!account) { showError('Pick an account first, or use "Add without a company link".'); return; }
+      action = 'add';
+    }
+    b.disabled = true;
+    const { error } = await client.rpc('resolve_rep_feed_item', { p_id: id, p_action: action, p_account_external_id: account });
+    if (error) { showError(error.message); b.disabled = false; return; }
+    await load();
+  });
+
+  $('key-create').addEventListener('click', async () => {
+    clearError();
+    const firmId = $('key-firm').value;
+    if (!firmId) { showError('Pick the firm first.'); return; }
+    const firm = firms.find(f => f.id === firmId);
+    $('key-create').disabled = true;
+    const { data: r, error } = await client.rpc('create_rep_api_key', { p_firm_id: firmId, p_label: $('key-label').value, p_source: $('key-source').value });
+    $('key-create').disabled = false;
+    if (error) { showError(error.message); return; }
+    const box = $('new-key');
+    box.hidden = false;
+    box.innerHTML = `<b>Key for ${esc(firm?.name)}</b> — copy it now, it is not shown again:
+      <code id="new-key-value">${esc(r.key)}</code>
+      <button type="button" class="button-secondary" id="copy-key">Copy key</button>`;
+    $('copy-key').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(r.key); $('copy-key').textContent = 'Copied'; } catch { $('copy-key').textContent = 'Select and copy it by hand'; }
+    });
+    await load();
+  });
+
+  init();
+</script>
+</body>
+</html>

@@ -56,6 +56,7 @@
         { key: 'admin', href: '/admin', label: 'Data Admin', short: 'Admin', icon: 'db' },
         { key: 'import', href: '/import', label: 'Activity import', short: 'Import', icon: 'upload', desktopOnly: true },
         { key: 'import-projects', href: '/import-projects', label: 'Project import', short: 'Projects', icon: 'upload', desktopOnly: true },
+        { key: 'feeds', href: '/feeds', label: 'CRM feeds', short: 'Feeds', icon: 'db', desktopOnly: true },
       ],
     },
     executive: {
