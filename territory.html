@@ -685,10 +685,11 @@
     const firm = (firms || []).find(f => f.id === profile?.rep_firm_id);
     AudacShell.setUser({ name: profile?.full_name || session.user.email, sub: firm ? firm.name : session.user.email });
     AudacShell.setSection(firm ? firm.name : '');
-    if (profile?.is_active === false || !firm) {
+    if (profile?.is_active === false || !firm || !profile?.approved_at) {
       $('gate').innerHTML = `<div class="notice info">${profile?.is_active === false
         ? 'Your portal account has been deactivated, so this page is not available.'
-        : 'Your account isn’t linked to a rep firm yet. Use your firm’s signup link, or pick your firm on your first activity.'}</div>`;
+        : !firm ? 'Your account isn’t linked to a rep firm yet: open the signup link your firm received from AUDAC, or contact AUDAC.'
+        : 'Your account is waiting for approval by AUDAC. You’ll see your firm’s territory as soon as that’s done, usually within one working day.'}</div>`;
       $('search-bar').hidden = true; $('companies-section').hidden = true; $('deals-section').hidden = true; $('leads-section').hidden = true; $('projects-section').hidden = true;
       $('page').setAttribute('aria-busy', 'false');
       return;

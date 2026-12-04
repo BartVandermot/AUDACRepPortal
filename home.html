@@ -274,6 +274,16 @@
       }
     }
 
+    // Not approved yet by AUDAC (0081): say so instead of an empty Home.
+    if (profile?.role === 'rep' && !profile.approved_at) {
+      $('headline').textContent = 'Your account is waiting for approval.';
+      document.querySelector('.bento').innerHTML = `<div class="notice info" style="grid-column:1/-1;">${profile.rep_firm_id
+        ? 'Thanks for signing up. AUDAC checks every new account before it can see your firm’s territory or log activities. You’ll get access as soon as that’s done, usually within one working day.'
+        : 'Thanks for signing up. Your account isn’t linked to a rep firm yet: open the signup link your firm received from AUDAC, or contact AUDAC.'}</div>`;
+      $('page').setAttribute('aria-busy', 'false');
+      return;
+    }
+
     const [firmsRes, monthRes] = await Promise.all([firmsP, monthP]);
 
     const firm = (firmsRes.data || []).find(f => f.id === profile?.rep_firm_id);

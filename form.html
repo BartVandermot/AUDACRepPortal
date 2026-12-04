@@ -732,6 +732,7 @@
     }
 
     if (currentProfile?.is_active === false) { showDeactivated(); return; }
+    if (isRep && !currentProfile?.approved_at) { showAwaitingApproval(); return; }
     startOutbox();
     if (isRep && currentProfile?.rep_firm_id) lockFirmToProfile(currentProfile.rep_firm_id);
     document.getElementById('name-prompt-bar').hidden = !!currentProfile?.full_name;
@@ -762,6 +763,18 @@
     const gate = document.getElementById('signin-gate');
     gate.querySelector('h2').textContent = 'This account is no longer active';
     gate.querySelector('p:not(.eyebrow)').textContent = 'Your portal account has been deactivated, so you can’t log activities anymore. Everything you logged before is kept. If this is a mistake, contact AUDAC.';
+    document.getElementById('gate-signin-btn').hidden = true;
+    gate.hidden = false;
+  }
+
+  // A new account that AUDAC hasn't approved yet (0081): nothing to log yet.
+  function showAwaitingApproval() {
+    document.getElementById('signed-in-area').hidden = true;
+    const gate = document.getElementById('signin-gate');
+    gate.querySelector('h2').textContent = 'Your account is waiting for approval';
+    gate.querySelector('p:not(.eyebrow)').textContent = currentProfile?.rep_firm_id
+      ? 'Thanks for signing up. AUDAC checks every new account before it can log activities. You’ll get access as soon as that’s done, usually within one working day.'
+      : 'Thanks for signing up. Your account isn’t linked to a rep firm yet: open the signup link your firm received from AUDAC, or contact AUDAC.';
     document.getElementById('gate-signin-btn').hidden = true;
     gate.hidden = false;
   }

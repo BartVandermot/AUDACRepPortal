@@ -103,6 +103,17 @@
   <div id="loading-note">Loading reps…</div>
 
   <div id="content" style="display:none;">
+    <div id="pending-section" hidden>
+      <h2 class="section-title" id="pending" style="margin-top:0; padding-top:0; border-top:none;">Waiting for approval</h2>
+      <p class="upload-hint">New sign-ups whose e-mail address isn’t known for their firm (not a contact under the firm in Dynamics, and not a company domain the firm already uses). Until you approve them they see nothing of the firm and can’t log activities. Approve if you know them; Decline deactivates the account. Giving a rep a firm under Portal Logins approves them too.</p>
+      <div style="overflow-x:auto;">
+        <table class="rep-table">
+          <thead><tr><th>Name</th><th>Email</th><th>Wants to join</th><th>Signed up</th><th></th></tr></thead>
+          <tbody id="pending-body"></tbody>
+        </table>
+      </div>
+    </div>
+
     <h2 class="section-title" id="usage" style="margin-top:0; padding-top:0; border-top:none;">Usage</h2>
     <p class="upload-hint">Who uses the portal: per firm, the most recent sign-in and logged activity of its reps. Firms that went quiet come first, so you know who to nudge. Firms without any rep account need their signup link (Copy Link below).</p>
     <div style="overflow-x:auto;">
@@ -172,6 +183,7 @@
           <option value="attention">Needs attention (no firm, no CRM link or no name)</option>
           <option value="left">Left their firm in CRM (contact deactivated)</option>
           <option value="inactive">Deactivated reps</option>
+          <option value="pending">Waiting for approval</option>
         </select>
       </div>
     </div>
@@ -249,12 +261,14 @@
     const admins = active.filter(r => r.is_rep_admin).length;
     const left = repsCache.filter(leftInCrm).length;
     const deactivated = repsCache.length - total;
+    const pending = active.filter(r => !r.approved_at).length;
     // Only counts reps assigned to a firm -- an unassigned rep has no CRM
     // contacts to link against yet, so flagging them here too would just be
     // restating "Unassigned" under a different label.
     const awaitingCrmLink = active.filter(r => r.rep_firm_id && !r.crm_contact_external_id).length;
     document.getElementById('kpi-row').innerHTML = `
       <div class="kpi-tile"><div class="kpi-label">Reps Signed Up</div><div class="kpi-value">${total}</div></div>
+      ${pending ? `<div class="kpi-tile"><div class="kpi-label">Waiting for Approval</div><div class="kpi-value" style="color:var(--color-warning)">${pending}</div></div>` : ''}
       <div class="kpi-tile"><div class="kpi-label">Firm Assigned</div><div class="kpi-value">${assigned}</div></div>
       <div class="kpi-tile"><div class="kpi-label">Unassigned</div><div class="kpi-value">${total - assigned}</div></div>
       <div class="kpi-tile"><div class="kpi-label">Firm Admins</div><div class="kpi-value">${admins}</div></div>
@@ -303,6 +317,7 @@
       rows = rows.filter(r => r.is_active !== false); // deactivated reps only under "Deactivated reps"
       if (show === 'attention') rows = rows.filter(r => !r.rep_firm_id || !r.crm_contact_external_id || !r.full_name);
       if (show === 'left') rows = rows.filter(leftInCrm);
+      if (show === 'pending') rows = rows.filter(r => !r.approved_at);
     }
 
     document.getElementById('result-count').textContent = `Showing ${rows.length} of ${repsCache.length} reps`;
@@ -336,6 +351,7 @@
         <td>${r.created_at ? new Date(r.created_at).toLocaleDateString() : ''}</td>
         <td style="white-space:nowrap;">${r.is_active === false
           ? `<span class="muted">Deactivated</span> <button type="button" class="link-btn" data-set-active="${r.id}" data-value="1">Reactivate</button>`
+          : !r.approved_at ? `<span class="mismatch-flag">Waiting for approval</span> <button type="button" class="link-btn" data-approve="${r.id}">Approve</button> <button type="button" class="link-btn danger" data-decline="${r.id}">Decline</button>`
           : `${leftInCrm(r) ? '<span class="mismatch-flag" title="This person\x27s contact was deactivated in Dynamics -- they probably left the firm.">⚠ Left in CRM</span> ' : '<span class="muted">Active</span> '}<button type="button" class="link-btn danger" data-set-active="${r.id}" data-value="0">Deactivate</button>`}</td>
       </tr>
     `;
@@ -359,6 +375,54 @@
     tbody.querySelectorAll('[data-set-active]').forEach(btn => {
       btn.addEventListener('click', () => setActive(btn.dataset.setActive, btn.dataset.value === '1'));
     });
+    wireApproval(tbody);
+    renderPending();
+  }
+
+  // ---------- New sign-ups waiting for approval (0081) ----------
+  function renderPending() {
+    const pending = repsCache.filter(r => r.is_active !== false && !r.approved_at);
+    document.getElementById('pending-section').hidden = !pending.length;
+    document.getElementById('usage').style.cssText = pending.length ? '' : 'margin-top:0; padding-top:0; border-top:none;';
+    const firmName = (id) => firmsCache.find(f => f.id === id)?.name;
+    const body = document.getElementById('pending-body');
+    body.innerHTML = pending.map(r => `
+      <tr>
+        <td>${escapeHtml(r.full_name || '—')}</td>
+        <td>${escapeHtml(r.email || '')}</td>
+        <td>${r.rep_firm_id ? escapeHtml(firmName(r.rep_firm_id) || 'Unknown firm') : '<span class="muted">No firm: give one under Portal Logins</span>'}</td>
+        <td>${r.created_at ? new Date(r.created_at).toLocaleDateString() : ''}</td>
+        <td style="white-space:nowrap;">${r.rep_firm_id ? `<button type="button" class="link-btn" data-approve="${r.id}">Approve</button> ` : ''}<button type="button" class="link-btn danger" data-decline="${r.id}">Decline</button></td>
+      </tr>`).join('');
+    wireApproval(body);
+  }
+
+  function wireApproval(root) {
+    root.querySelectorAll('[data-approve]').forEach(btn => btn.addEventListener('click', () => approveRep(btn.dataset.approve)));
+    root.querySelectorAll('[data-decline]').forEach(btn => btn.addEventListener('click', () => declineRep(btn.dataset.decline)));
+  }
+
+  async function approveRep(repId) {
+    const patch = { approved_at: new Date().toISOString(), approved_by: currentUser.id };
+    const { error } = await client.from('profiles').update(patch).eq('id', repId);
+    if (error) { alert('Could not approve: ' + error.message); return; }
+    const rep = repsCache.find(r => r.id === repId);
+    if (rep) Object.assign(rep, patch);
+    renderKpis();
+    renderReps();
+  }
+
+  async function declineRep(repId) {
+    const rep = repsCache.find(r => r.id === repId);
+    const who = rep?.full_name || rep?.email || 'this account';
+    if (!confirm(`Decline ${who}?\n\nThe account is deactivated and taken off the firm. It can’t see or log anything. You can reactivate it later under Deactivated reps.`)) return;
+    const patch = { is_active: false, is_rep_admin: false, rep_firm_id: null };
+    const { error } = await client.from('profiles').update(patch).eq('id', repId);
+    if (error) { alert('Could not decline: ' + error.message); return; }
+    if (rep) Object.assign(rep, patch);
+    renderKpis();
+    renderReps();
+    renderRepFirmAccounts();
   }
 
   // Deactivate instead of delete: the rep's logged activity keeps its name and
@@ -708,7 +772,7 @@ They can no longer log or import activities. Everything they logged stays, under
   async function loadAll() {
     const [firmsRes, repsRes, contactsRes, accountsRes] = await Promise.all([
       client.from('rep_firms').select('id, name, crm_account_external_id').eq('status', 'active').order('name'),
-      client.from('profiles').select('id, email, full_name, rep_firm_id, is_rep_admin, created_at, territory_note, crm_contact_external_id, is_active').eq('role', 'rep').order('created_at', { ascending: false }),
+      client.from('profiles').select('id, email, full_name, rep_firm_id, is_rep_admin, created_at, territory_note, crm_contact_external_id, is_active, approved_at').eq('role', 'rep').order('created_at', { ascending: false }),
       AudacData.all(client.from('crm_contacts').select('external_id, full_name, email, parent_account_external_id, is_active').order('full_name').order('external_id')),
       AudacData.all(client.from('crm_accounts').select('external_id, name, city, state_code, relationship_type').order('external_id')),
     ]);
@@ -764,7 +828,9 @@ They can no longer log or import activities. Everything they logged stays, under
     loadCrossref();
     // Deep link from the dashboard work list: /reps?view=attention
     const view = new URLSearchParams(location.search).get('view');
-    if (['attention', 'left', 'inactive'].includes(view)) {
+    if (view === 'pending') {
+      document.getElementById('pending-section').scrollIntoView({ block: 'start' });
+    } else if (['attention', 'left', 'inactive'].includes(view)) {
       document.getElementById('attention-filter').value = view;
       renderReps();
       document.getElementById('attention-filter').scrollIntoView({ block: 'center' });
