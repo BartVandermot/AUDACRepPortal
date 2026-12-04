@@ -4,7 +4,7 @@
 // What is kept on the phone, and how:
 //  - Files whose URL carries a version: our own /assets/...?v=<hash> (stamped
 //    by tools/stamp-assets.js) and exact-version CDN libraries
-//    (supabase-js@2.119.0). Cache-first: a new version has a new URL, so a
+//    (supabase-js@2.119.0/dist/umd/supabase.js). Cache-first: a new version has a new URL, so a
 //    cached copy is never stale.
 //  - Google Fonts (CSS + font files): cache-first, they never change.
 //  - Pages (/home, /form, ...): network-first. Only when the network takes
@@ -13,7 +13,9 @@
 //  - Other files of our own (icons, logo, manifest): shown from the phone, then
 //    refreshed in the background.
 // Never cached: anything from Supabase (data, login), POSTs, other sites.
-const VERSION = 'v2';
+// v3 (2026-12-04): scripts now load with an integrity check (cors), so
+// copies cached by v2 as opaque responses are dropped.
+const VERSION = 'v3';
 const STATIC_CACHE = `audac-static-${VERSION}`;
 const PAGE_CACHE = `audac-pages-${VERSION}`;
 const PAGE_TIMEOUT_MS = 3000;
@@ -33,7 +35,8 @@ const isFont = (url) => url.hostname === 'fonts.googleapis.com' || url.hostname 
 async function cacheFirst(request) {
   const cache = await caches.open(STATIC_CACHE);
   const hit = await cache.match(request);
-  if (hit) return hit;
+  // An opaque copy can't satisfy a script loaded with an integrity check.
+  if (hit && !(hit.type === 'opaque' && request.mode === 'cors')) return hit;
   const res = await fetch(request);
   // Older stamps stay too (they're small): a page copy kept from before an
   // update still finds the exact scripts it was built with.
