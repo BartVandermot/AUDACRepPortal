@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AUDAC Rep Portal — Who covers what</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
+<link rel="stylesheet" href="/assets/audac-ui.css?v=e4e7bc94">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="AUDAC Reps">
+<meta name="theme-color" content="#0b0c0e">
+<style>
+  .intro { margin: 0 0 var(--space-5); font-size: 14px; line-height: 21px; color: var(--color-text-secondary); max-width: 70ch; }
+  .section { padding: var(--space-6); margin-bottom: var(--space-4); }
+  .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+  .section-head p { margin: var(--space-1) 0 0; font-size: 14px; line-height: 21px; color: var(--color-text-secondary); max-width: 70ch; }
+  .firm-pick { display: flex; gap: var(--space-2); align-items: center; margin-bottom: var(--space-4); }
+  .firm-pick select { max-width: 360px; }
+
+  .areas { list-style: none; margin: var(--space-4) 0 0; padding: 0; display: grid; gap: var(--space-3); }
+  .area { padding: var(--space-4); border-radius: var(--radius-tile); background: var(--well-bg); box-shadow: var(--depth-well); }
+  .area-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); flex-wrap: wrap; }
+  .area-head b { font-size: 15px; line-height: 22px; font-weight: 650; overflow-wrap: anywhere; }
+  .area .who, .area .where { display: block; font-size: 13.5px; line-height: 20px; color: var(--color-text-secondary); margin-top: 2px; }
+  .area .who b { font-size: 13.5px; font-weight: 600; color: var(--color-text); }
+  .area .tags { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .area .button-secondary { min-height: 36px; padding: 0 12px; font-size: 13px; }
+  .muted { color: var(--color-text-muted); }
+
+  .edit-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-3) var(--space-4); margin-top: var(--space-3); }
+  .edit-form .field { margin: 0; }
+  .edit-form .wide { grid-column: 1 / -1; }
+  .edit-form textarea { min-height: 150px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 14px; }
+  .edit-form .hint { font-size: 12.5px; line-height: 18px; color: var(--color-text-muted); margin: 4px 0 0; }
+  .members { display: grid; gap: 6px; }
+  .members label, .check { display: flex; gap: 10px; align-items: center; font-size: 14px; font-weight: 500; color: var(--color-text); text-transform: none; letter-spacing: 0; margin: 0; }
+  .edit-actions { grid-column: 1 / -1; display: flex; gap: var(--space-2); justify-content: flex-end; flex-wrap: wrap; }
+  .edit-actions .button-primary { width: auto; min-height: 40px; padding: 0 18px; }
+  .edit-actions .button-secondary { min-height: 40px; }
+  .edit-actions .danger { margin-right: auto; color: var(--color-danger); }
+  .form-msg { grid-column: 1 / -1; margin: 0; font-size: 13.5px; color: var(--color-danger); }
+
+  .vis { display: grid; gap: var(--space-2); margin-top: var(--space-3); }
+  .vis label { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 21px; font-weight: 500; color: var(--color-text); text-transform: none; letter-spacing: 0; margin: 0; cursor: pointer; }
+  .vis input { margin-top: 2px; width: 18px; height: 18px; accent-color: var(--color-gold); }
+  .vis span small { display: block; color: var(--color-text-secondary); font-size: 13px; }
+  .saved { font-size: 13px; color: var(--color-success); }
+
+  .acct-tools { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-4); }
+  .acct-tools input[type="search"] { flex: 1 1 240px; }
+  .acct-tools select { flex: 0 1 280px; }
+  .accts { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
+  .accts li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 300px); gap: var(--space-2) var(--space-4); align-items: center; padding: var(--space-3) 0; border-top: 1px solid var(--color-border); }
+  .accts li:first-child { border-top: 0; }
+  .accts b { display: block; font-size: 14.5px; line-height: 21px; font-weight: 600; overflow-wrap: anywhere; }
+  .accts .sub { display: block; font-size: 13px; line-height: 19px; color: var(--color-text-secondary); }
+  .accts .area-name { font-size: 13.5px; color: var(--color-text-secondary); text-align: right; }
+  .accts select { width: 100%; }
+  .empty { margin: var(--space-3) 0 0; font-size: 14px; color: var(--color-text-secondary); }
+  .terr { margin: var(--space-2) 0 0; font-size: 13.5px; color: var(--color-text-secondary); }
+  .terr .st { display: inline-block; margin: 0 4px 4px 0; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--color-border, rgba(0,0,0,.12)); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .terr .st.gap { border-style: dashed; color: var(--color-text-muted); }
+  .sees-wrap { overflow-x: auto; margin-top: var(--space-3); }
+  table.sees { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.sees th, table.sees td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--color-border, rgba(0,0,0,.08)); vertical-align: top; }
+  table.sees th { font-size: 12.5px; font-weight: 600; color: var(--color-text-secondary); }
+  table.sees td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  table.sees .sub { display: block; font-size: 12.5px; color: var(--color-text-secondary); }
+  @media (max-width: 760px) {
+    .section { padding: var(--space-5); }
+    .edit-form { grid-template-columns: 1fr; }
+    .accts li { grid-template-columns: 1fr; }
+    .accts .area-name { text-align: left; }
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar glass-floating" id="app-sidebar" aria-label="Main menu"></aside>
+  <div class="app-content">
+    <header class="topbar">
+      <h1>Who covers what</h1>
+      <span class="spacer"></span>
+      <button type="button" class="icon-btn mobile-only" id="mobile-signout" aria-label="Sign out" title="Sign out"></button>
+    </header>
+
+    <main class="page" id="page" aria-busy="true">
+      <div id="gate"></div>
+      <div class="firm-pick" id="firm-pick" hidden>
+        <label for="firm" class="muted">Rep firm</label>
+        <select id="firm"></select>
+      </div>
+
+      <section class="section surface-card" id="areas-section" aria-labelledby="areas-h" hidden>
+        <div class="section-head">
+          <div>
+            <h2 class="card-title" id="areas-h">Areas</h2>
+            <p id="areas-sub"></p>
+            <p class="terr" id="terr-line" hidden></p>
+          </div>
+          <button type="button" class="button-secondary" id="add-area" hidden>Add an area</button>
+        </div>
+        <div class="notice info" id="terr-gaps" hidden></div>
+        <div class="notice info" id="loose-reps" hidden></div>
+        <div id="new-area"></div>
+        <ul class="areas" id="areas-list"></ul>
+      </section>
+
+      <section class="section surface-card" id="sees-section" aria-labelledby="sees-h" hidden>
+        <h2 class="card-title" id="sees-h">What each person sees</h2>
+        <p class="intro" style="margin:var(--space-1) 0 0;" id="sees-sub"></p>
+        <div class="sees-wrap"><table class="sees" id="sees-table"></table></div>
+      </section>
+
+      <section class="section surface-card" id="lookup-section" aria-labelledby="lookup-h" hidden>
+        <h2 class="card-title" id="lookup-h">Who covers a place?</h2>
+        <p class="intro" style="margin:var(--space-1) 0 0;">Handy when you forward a lead: type its state and ZIP code.</p>
+        <form class="acct-tools" id="lookup">
+          <input type="text" id="lk-state" aria-label="State" placeholder="State, e.g. WI or Wisconsin" maxlength="30" autocomplete="off">
+          <input type="text" id="lk-zip" aria-label="ZIP code" placeholder="ZIP code, e.g. 54601" maxlength="10" inputmode="numeric" autocomplete="off">
+          <button type="submit" class="button-secondary">Look up</button>
+        </form>
+        <p class="empty" id="lk-out" aria-live="polite"></p>
+      </section>
+
+      <section class="section surface-card" id="vis-section" aria-labelledby="vis-h" hidden>
+        <h2 class="card-title" id="vis-h">What reps see</h2>
+        <div class="vis" role="radiogroup" aria-labelledby="vis-h">
+          <label><input type="radio" name="vis" value="own_area"><span>Only their own area<small>Reps see the companies, leads and deals they are responsible for: their own area(s), what was handed to them, and companies in no area. Admins see the whole firm.</small></span></label>
+          <label><input type="radio" name="vis" value="firm"><span>The whole firm<small>Every rep sees all of the firm’s companies, leads and deals, except areas marked “only its own reps”.</small></span></label>
+        </div>
+        <p class="saved" id="vis-saved" hidden>Saved.</p>
+      </section>
+
+      <section class="section surface-card" id="accts-section" aria-labelledby="accts-h" hidden>
+        <div class="section-head">
+          <div>
+            <h2 class="card-title" id="accts-h">Companies</h2>
+            <p id="accts-sub"></p>
+          </div>
+        </div>
+        <div class="acct-tools">
+          <input type="search" id="acct-q" aria-label="Search companies" placeholder="Company, city, state or ZIP" autocomplete="off">
+          <select id="acct-filter" aria-label="Show companies in"></select>
+        </div>
+        <ul class="accts" id="accts-list"></ul>
+      </section>
+    </main>
+  </div>
+</div>
+<nav class="bottom-nav glass-floating" id="app-bottom-nav" aria-label="Main menu"></nav>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js" integrity="sha384-uteMfOloLDGt042uDz+xHGF3ym63/WQ6rFq7murQRG8Ih7QrXGEGNtWd8688sb4O" crossorigin="anonymous"></script>
+<script src="/assets/audac-shell.js?v=e2f4eb78"></script>
+<script>
+  const SUPABASE_URL = 'https://dhabmvpngjgrepyklius.supabase.co';
+  const SUPABASE_ANON_KEY = 'sb_publishable_VfFVm2fmNOwh0HV8vH_Ogw_WypqXEWn';
+  const client = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  const signOut = async () => { await client.auth.signOut(); window.location.href = '/login'; };
+  AudacShell.onSignOut(signOut);
+  $('mobile-signout').innerHTML = AudacShell.icon('out');
+  $('mobile-signout').addEventListener('click', signOut);
+
+  let data = null;       // get_firm_areas()
+  let firmId = null;
+  let editing = null;    // area id being edited, or 'new'
+  const z3 = (n) => String(n).padStart(3, '0');
+
+  // ---------- Rules: "WI 538, 540, 546-548" <-> [{state, from, to}] ----------
+  function rulesToText(rules) {
+    const by = {};
+    for (const r of rules || []) (by[r.state] = by[r.state] || []).push(r);
+    return Object.keys(by).sort().map(st => {
+      const ranges = by[st].filter(r => r.from != null);
+      return ranges.length ? `${st} ${ranges.map(r => r.from === r.to ? z3(r.from) : `${z3(r.from)}-${z3(r.to)}`).join(', ')}` : st;
+    }).join('\n');
+  }
+  function parseRules(text) {
+    const rules = [];
+    for (const raw of String(text || '').split(/\n/)) {
+      const line = raw.trim().toUpperCase();
+      if (!line) continue;
+      const m = line.match(/^([A-Z]{2})\b[\s:]*(.*)$/);
+      if (!m) throw new Error(`“${raw.trim()}”: start each line with a 2-letter state, e.g. MN or WI 538-548.`);
+      const [, st, rest] = m;
+      if (!rest.trim()) { rules.push({ state: st }); continue; }
+      for (const part of rest.split(/[,;\s]+/).filter(Boolean)) {
+        const r = part.match(/^(\d{3})(?:[-–](\d{3}))?$/);
+        if (!r) throw new Error(`“${part}” in ${st}: use the first 3 digits of the ZIP code, e.g. 538 or 546-548.`);
+        const from = +r[1], to = r[2] ? +r[2] : from;
+        if (to < from) throw new Error(`${st} ${part}: the range runs backwards.`);
+        rules.push({ state: st, from, to });
+      }
+    }
+    return rules;
+  }
+  function rulesLabel(rules) {
+    if (!rules || !rules.length) return '<span class="muted">No states or ZIP codes yet: only companies put here by hand.</span>';
+    return esc(rulesToText(rules).split('\n').map(l => l.replace(/^([A-Z]{2}) (.+)$/, '$1 (ZIP $2)')).join(' · '));
+  }
+
+  const repName = (id) => (data.reps.find(r => r.id === id) || {}).name || 'former rep';
+  const areaName = (id) => (data.areas.find(a => a.id === id) || {}).name || '';
+
+  // ---------- Areas ----------
+  function areaForm(a) {
+    const isNew = !a;
+    a = a || { name: '', restricted: false, members: [], rules: [] };
+    return `<form class="edit-form" id="area-form" data-id="${isNew ? 'new' : esc(a.id)}">
+      <div class="field wide"><label for="f-name">Name</label><input type="text" id="f-name" maxlength="80" value="${esc(a.name)}" placeholder="e.g. Minnesota, Dakotas & Western Wisconsin" required></div>
+      <div class="field"><label>Reps who cover it</label><div class="members">${data.reps.map(r =>
+        `<label><input type="checkbox" name="member" value="${esc(r.id)}"${a.members.includes(r.id) ? ' checked' : ''}>${esc(r.name)}${r.admin ? ' <span class="chip">Admin</span>' : ''}</label>`).join('') || '<span class="muted">No reps on the portal yet.</span>'}</div></div>
+      <div class="field"><label for="f-rules">States and ZIP codes</label>
+        <textarea id="f-rules" spellcheck="false" placeholder="MN&#10;ND&#10;WI 538, 540, 546-548">${esc(rulesToText(a.rules))}</textarea>
+        <p class="hint">Only states of the firm’s territory (${esc((data.firm.states || []).join(', '))}). One state per line. A state on its own takes the whole state; add the first 3 digits of the ZIP code to take part of it (WI 546-548). A ZIP line beats a whole-state line in another area.</p></div>
+      <label class="check wide"><input type="checkbox" id="f-restricted"${a.restricted ? ' checked' : ''}>Only its own reps (and admins) see these companies, e.g. house accounts</label>
+      <p class="form-msg" id="f-msg" hidden></p>
+      <div class="edit-actions">${isNew ? '' : '<button type="button" class="button-secondary danger" id="f-delete">Remove area</button>'}
+        <button type="button" class="button-secondary" id="f-cancel">Cancel</button><button type="submit" class="button-primary" id="f-save">Save</button></div>
+    </form>`;
+  }
+
+  function renderAreas() {
+    const counts = {};
+    for (const a of data.accounts) if (a.area) counts[a.area] = (counts[a.area] || 0) + 1;
+    const none = data.accounts.filter(a => !a.area).length;
+    $('areas-sub').textContent = data.areas.length
+      ? `${data.firm.name} has ${data.areas.length} ${data.areas.length === 1 ? 'area' : 'areas'}.` + (none ? ` ${none} ${none === 1 ? 'company is' : 'companies are'} in no area yet.` : '')
+      : data.can_manage
+        ? `Split ${data.firm.name}’s territory into areas, so each rep knows which companies and leads are theirs. New leads then go to the reps of that area.`
+        : `${data.firm.name} has not split its territory into areas.`;
+    // Reps in no area see little when the firm shows reps only their own area.
+    const loose = data.reps.filter(r => !r.admin && !data.areas.some(a => a.members.includes(r.id)));
+    $('loose-reps').hidden = !data.can_manage || !data.areas.length || !loose.length || data.firm.visibility !== 'own_area';
+    $('loose-reps').textContent = `${loose.map(r => r.name).join(', ')} ${loose.length === 1 ? 'is' : 'are'} in no area yet, so ${loose.length === 1 ? 'sees' : 'see'} only companies that are in no area. Add them to an area with Change, or ask AUDAC to make them an admin.`;
+    $('lookup-section').hidden = !data.areas.length;
+    renderTerritory(); renderSees();
+    $('add-area').hidden = !data.can_manage || editing === 'new';
+    $('new-area').innerHTML = editing === 'new' ? `<div class="area">${areaForm(null)}</div>` : '';
+    $('areas-list').innerHTML = data.areas.map(a => {
+      const mine = a.members.includes(data.me);
+      const who = a.members.length ? a.members.map(repName).map(esc).join(', ') : '<span class="muted">no reps yet: leads go to the whole firm</span>';
+      return `<li class="area" data-area="${esc(a.id)}">
+        <div class="area-head">
+          <div><b>${esc(a.name)}</b>
+            <span class="who">Covered by <b>${who}</b></span>
+            <span class="where">${rulesLabel(a.rules)}</span></div>
+          <div class="tags">${mine ? '<span class="chip gold">Your area</span>' : ''}${a.restricted ? `<span class="chip">${AudacShell.icon('lock')}Only its own reps</span>` : ''}<span class="chip">${counts[a.id] || 0} ${counts[a.id] === 1 ? 'company' : 'companies'}</span>
+            ${data.can_manage && editing !== a.id ? `<button type="button" class="button-secondary" data-edit="${esc(a.id)}">Change</button>` : ''}</div>
+        </div>
+        ${editing === a.id ? areaForm(a) : ''}
+      </li>`;
+    }).join('');
+    const f = $('area-form');
+    if (f) bindForm(f);
+  }
+
+  // The firm's territory (set by AUDAC on Territories) and what areas leave out.
+  function renderTerritory() {
+    const states = data.firm.states || [];
+    const splits = data.firm.splits || [];
+    const gap = new Set(data.uncovered || []);
+    $('terr-line').hidden = !states.length;
+    $('terr-line').innerHTML = 'Territory, set by AUDAC: ' + states.map(st => {
+      const sp = splits.filter(z => z.state === st).map(z => `${z3(z.from)}-${z3(z.to)}`);
+      return `<span class="st${gap.has(st) ? ' gap' : ''}" title="${gap.has(st) ? 'In no area yet' : ''}">${esc(st)}${sp.length ? ' ZIP ' + esc(sp.join(', ')) : ''}</span>`;
+    }).join('');
+    const msgs = [];
+    if (data.uncovered && data.uncovered.length) msgs.push(`No area covers ${esc(data.uncovered.join(', '))} yet. Companies and leads there are in no area, so every rep of the firm sees them.`);
+    if (data.outside && data.outside.length) msgs.push(`The territory no longer has ${esc([...new Set(data.outside.map(o => o.state))].join(', '))}, but ${esc([...new Set(data.outside.map(o => o.area))].join(', '))} still lists it. Those lines do nothing now; remove them with Change.`);
+    $('terr-gaps').hidden = !msgs.length || !data.areas.length;
+    $('terr-gaps').innerHTML = msgs.join('<br>');
+  }
+
+  // Per rep: what they see in the portal (managers and firm admins only).
+  function renderSees() {
+    const show = data.areas.length && data.reps.some(r => r.sees);
+    $('sees-section').hidden = !show;
+    if (!show) return;
+    const own = data.firm.visibility === 'own_area';
+    $('sees-sub').textContent = own
+      ? 'Admins see the whole firm. Reps see their own area, what was handed to them, companies they added, and anything in no area.'
+      : 'Everyone sees the whole firm, except areas marked “only its own reps”.';
+    const areasOf = (id) => data.areas.filter(a => a.members.includes(id)).map(a => a.name);
+    $('sees-table').innerHTML = `<thead><tr><th>Person</th><th>Sees</th><th class="n">Companies</th><th class="n">Leads waiting</th><th class="n">Open deals</th></tr></thead><tbody>` +
+      data.reps.map(r => {
+        const ar = areasOf(r.id);
+        const what = r.admin ? 'Admin: the whole firm'
+          : !own ? 'The whole firm'
+          : ar.length ? esc(ar.join(', ')) : '<span class="muted">No area yet: only what is in no area</span>';
+        const c = r.sees || {};
+        return `<tr><td><b>${esc(r.name)}</b></td><td>${what}</td><td class="n">${c.companies ?? ''}</td><td class="n">${c.leads ?? ''}</td><td class="n">${c.deals ?? ''}</td></tr>`;
+      }).join('') + '</tbody>';
+  }
+
+  function bindForm(f) {
+    const id = f.dataset.id;
+    const msg = f.querySelector('#f-msg');
+    const fail = (t) => { msg.hidden = false; msg.textContent = t; };
+    f.querySelector('#f-cancel').addEventListener('click', () => { editing = null; renderAreas(); });
+    f.querySelector('#f-delete')?.addEventListener('click', async () => {
+      const a = data.areas.find(x => x.id === id);
+      if (!confirm(`Remove the area “${a.name}”? Its companies go back to the other areas’ rules, or to no area.`)) return;
+      const { error } = await client.rpc('delete_rep_area', { p_area: id });
+      if (error) return fail('Could not remove: ' + error.message);
+      editing = null; await load();
+    });
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      let rules;
+      try { rules = parseRules(f.querySelector('#f-rules').value); } catch (err) { return fail(err.message); }
+      const btn = f.querySelector('#f-save');
+      btn.disabled = true; btn.textContent = 'Saving…';
+      const { error } = await client.rpc('save_rep_area', {
+        p_firm: firmId, p_area: id === 'new' ? null : id,
+        p_name: f.querySelector('#f-name').value,
+        p_restricted: f.querySelector('#f-restricted').checked,
+        p_members: [...f.querySelectorAll('input[name="member"]:checked')].map(x => x.value),
+        p_rules: rules,
+      });
+      if (error) { btn.disabled = false; btn.textContent = 'Save'; return fail('Could not save: ' + error.message); }
+      editing = null; await load();
+    });
+    f.querySelector('#f-name').focus();
+  }
+
+  $('add-area').addEventListener('click', () => { editing = 'new'; renderAreas(); });
+  $('areas-list').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-edit]');
+    if (b) { editing = b.dataset.edit; renderAreas(); }
+  });
+
+  // ---------- Visibility ----------
+  function renderVis() {
+    $('vis-section').hidden = !data.can_manage || !data.areas.length;
+    document.querySelectorAll('input[name="vis"]').forEach(r => { r.checked = r.value === data.firm.visibility; });
+  }
+  document.querySelector('.vis').addEventListener('change', async (e) => {
+    const mode = e.target.value;
+    const { error } = await client.rpc('set_area_visibility', { p_firm: firmId, p_mode: mode });
+    if (error) { alert('Could not save: ' + error.message); renderVis(); return; }
+    data.firm.visibility = mode;
+    renderAreas();
+    $('vis-saved').hidden = false;
+    setTimeout(() => { $('vis-saved').hidden = true; }, 2500);
+  });
+
+  // ---------- Who covers a place ----------
+  $('lookup').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const st = $('lk-state').value.trim(), zip = $('lk-zip').value.trim();
+    if (!st) { $('lk-out').textContent = 'Type the state first.'; return; }
+    const { data: r, error } = await client.rpc('who_covers', { p_firm: firmId, p_state: st, p_zip: zip || null });
+    if (error) { $('lk-out').textContent = 'Could not look it up: ' + error.message; return; }
+    $('lk-out').innerHTML = r
+      ? `<b>${esc(r.name)}</b>: ${r.reps.length ? esc(r.reps.join(', ')) : 'no reps yet, so the whole firm'}.`
+      : `No area covers ${esc(st)}${zip ? ' ' + esc(zip) : ''}${/^(IL|WI|illinois|wisconsin)$/i.test(st) && !zip ? ' as a whole: add the ZIP code' : ''}. It goes to the whole firm.`;
+  });
+
+  // ---------- Companies ----------
+  function renderAcctFilter() {
+    const cur = $('acct-filter').value || 'all';
+    $('acct-filter').innerHTML = `<option value="all">All areas</option><option value="none">In no area</option>` +
+      (data.can_manage ? '<option value="manual">Set by hand</option>' : '') +
+      data.areas.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('');
+    $('acct-filter').value = [...$('acct-filter').options].some(o => o.value === cur) ? cur : 'all';
+  }
+  function renderAccts() {
+    const q = $('acct-q').value.trim().toLowerCase();
+    const f = $('acct-filter').value;
+    let rows = data.accounts.filter(a => !q || [a.name, a.city, a.state, a.zip].join(' ').toLowerCase().includes(q));
+    if (f === 'none') rows = rows.filter(a => !a.area);
+    else if (f === 'manual') rows = rows.filter(a => a.manual);
+    else if (f !== 'all') rows = rows.filter(a => a.area === f);
+    $('accts-sub').textContent = data.can_manage
+      ? 'Each company falls in an area by its state and ZIP code. Pick an area to put one there by hand; “By the rules” undoes that.'
+      : 'The area each company falls in.';
+    $('accts-list').innerHTML = rows.length ? rows.map(a => {
+      const place = [a.city, [a.state, a.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+      const right = data.can_manage
+        ? `<select data-acct="${esc(a.id)}" aria-label="Area for ${esc(a.name)}">
+            <option value=""${a.manual ? '' : ' selected'}>By the rules${!a.manual ? (a.area ? `: ${esc(areaName(a.area))}` : ': no area') : ''}</option>
+            ${data.areas.map(x => `<option value="${esc(x.id)}"${a.manual && a.area === x.id ? ' selected' : ''}>${esc(x.name)} (by hand)</option>`).join('')}
+          </select>`
+        : `<span class="area-name">${a.area ? esc(areaName(a.area)) : '<span class="muted">No area</span>'}</span>`;
+      return `<li><div><b>${esc(a.name)}</b><span class="sub">${esc(place || 'No address in the CRM')}</span></div>${right}</li>`;
+    }).join('') : '<p class="empty">No companies match.</p>';
+  }
+  $('acct-q').addEventListener('input', renderAccts);
+  $('acct-filter').addEventListener('change', renderAccts);
+  $('accts-list').addEventListener('change', async (e) => {
+    const sel = e.target.closest('select[data-acct]');
+    if (!sel) return;
+    sel.disabled = true;
+    const { error } = await client.rpc('set_account_area', { p_account: sel.dataset.acct, p_area: sel.value || null });
+    if (error) { alert('Could not save: ' + error.message); }
+    await load();
+  });
+
+  // ---------- Load ----------
+  async function load() {
+    const { data: d, error } = await client.rpc('get_firm_areas', { p_firm: firmId });
+    if (error) { $('gate').innerHTML = `<div class="notice error">Couldn’t load the areas: ${esc(error.message)}</div>`; return; }
+    data = d;
+    $('areas-section').hidden = false;
+    $('accts-section').hidden = !data.areas.length && !data.can_manage;
+    renderAreas(); renderVis(); renderAcctFilter(); renderAccts();
+  }
+
+  async function init() {
+    const { data: { session } } = await client.auth.getSession();
+    if (!session) { window.location.href = '/login'; return; }
+    const { data: profile } = await client.from('profiles').select('*').eq('id', session.user.id).maybeSingle();
+    const staff = profile?.role === 'manager' || profile?.role === 'executive';
+    AudacShell.mount(staff ? (profile.role === 'manager' ? 'territories' : 'executive') : 'territory', { nav: staff ? profile.role : 'rep' });
+    AudacShell.setUser({ name: profile?.full_name || session.user.email, sub: staff ? `AUDAC ${profile.role}` : '' });
+    if (staff) {
+      const { data: firms } = await client.from('rep_firms').select('id, name, status').order('name');
+      const list = (firms || []).filter(f => f.status !== 'inactive');
+      const want = new URLSearchParams(location.search).get('firm');
+      firmId = (list.find(f => f.id === want) || list[0] || {}).id || null;
+      $('firm').innerHTML = list.map(f => `<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
+      $('firm').value = firmId;
+      $('firm-pick').hidden = false;
+      $('firm').addEventListener('change', async () => {
+        firmId = $('firm').value; editing = null;
+        history.replaceState(null, '', `/areas?firm=${encodeURIComponent(firmId)}`);
+        await load();
+      });
+    } else {
+      if (profile?.is_active === false || !profile?.rep_firm_id || !profile?.approved_at) {
+        $('gate').innerHTML = '<div class="notice info">This page opens once your account is linked to your rep firm and approved by AUDAC.</div>';
+        $('page').setAttribute('aria-busy', 'false');
+        return;
+      }
+      firmId = profile.rep_firm_id;
+    }
+    await load();
+    if (data?.firm) AudacShell.setSection(data.firm.name);
+    $('page').setAttribute('aria-busy', 'false');
+  }
+  init().catch(err => { $('gate').innerHTML = `<div class="notice error">Couldn’t load this page: ${esc(err.message || err)}. Refresh to try again.</div>`; });
+</script>
+</body>
+</html>

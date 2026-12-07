@@ -70,6 +70,9 @@
   .filters button[aria-pressed="true"] { color: var(--color-gold-light); background: var(--color-gold-tint); border-color: rgba(217,166,83,0.4); }
   .filters button:focus-visible { outline: 2px solid var(--color-gold); outline-offset: 2px; }
   .no-results { margin: 0 0 var(--space-4); }
+  .filters select.rep-filter { width: auto; min-height: 36px; padding: 0 12px; border-radius: 999px; font-size: 13.5px; }
+  .list select.assign { width: auto; max-width: 200px; min-height: 40px; font-size: 13.5px; }
+  .list .sub.who { color: var(--color-text-muted); }
 
   .accts { list-style: none; margin: var(--space-4) 0 0; padding: 0; }
   .accts > li { border-top: 1px solid var(--color-border); }
@@ -127,9 +130,11 @@
           <button type="button" data-filter="leads" aria-pressed="false">Leads<span class="count" id="n-leads" hidden></span></button>
           <button type="button" data-filter="deals" aria-pressed="false">Deals<span class="count" id="n-deals" hidden></span></button>
           <button type="button" data-filter="key" aria-pressed="false">Key accounts</button>
+          <select id="rep-filter" class="rep-filter" aria-label="Show for one rep" hidden></select>
         </div>
       </div>
       <div class="notice info no-results" id="no-results" hidden></div>
+      <div class="notice info no-results" id="no-rep-note" hidden></div>
 
       <section class="section surface-card" id="leads-section" aria-labelledby="leads-h">
         <div class="section-head">
@@ -167,6 +172,7 @@
           <div>
             <h2 class="card-title" id="companies-h">Companies</h2>
             <p id="companies-sub">Loading…</p>
+            <p class="meta-note" id="areas-link" hidden>Your firm splits its territory into areas: <a href="/areas">who covers what</a>.</p>
           </div>
         </div>
         <div id="companies-list"></div>
@@ -211,6 +217,49 @@
   const norm = (s) => String(s == null ? '' : s).toLowerCase();
   const hit = (hay) => !query || query.split(/\s+/).filter(Boolean).every(t => hay.includes(t));
 
+  // ---------- Areas inside the firm (who covers what) ----------
+  let areaOf = {};      // account id -> area
+  let areasById = {};
+  let teamReps = [];
+  let canAssign = false; // firm admins (and AUDAC) hand leads and deals to a rep
+  let repFilter = '';
+  function setAreas(d) {
+    if (!d || !Array.isArray(d.areas) || !d.areas.length) return;
+    teamReps = d.reps || [];
+    const names = Object.fromEntries(teamReps.map(r => [r.id, r.name]));
+    areasById = Object.fromEntries(d.areas.map(a => [a.id, { id: a.id, name: a.name, members: a.members, who: a.members.map(m => names[m]).filter(Boolean) }]));
+    for (const a of d.accounts || []) if (a.area && areasById[a.area]) areaOf[a.id] = areasById[a.area];
+    canAssign = !!d.can_manage;
+    $('areas-link').hidden = false;
+    if (canAssign) {
+      $('rep-filter').innerHTML = '<option value="">Everyone</option><option value="__none">No rep yet</option>' + teamReps.map(r => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('');
+      $('rep-filter').hidden = false;
+    }
+  }
+  // Responsible: the rep it was handed to, else the reps of its area, else everyone.
+  const allRepIds = () => teamReps.map(r => r.id);
+  function responsible(ownerId, areaId) {
+    if (ownerId) return [ownerId];
+    const a = areaId && areasById[areaId];
+    return a && a.members.length ? a.members : allRepIds();
+  }
+  const forRep = (ids) => !repFilter || ids.includes(repFilter);
+  // No rep yet: not handed to anyone, and its area (if any) has no reps.
+  const noRep = (ownerId, areaId) => !ownerId && !(areaId && areasById[areaId] && areasById[areaId].members.length);
+  const forItem = (ownerId, areaId) => repFilter === '__none' ? noRep(ownerId, areaId) : forRep(responsible(ownerId, areaId));
+  function whoLine(ownerId, ownerName, areaId) {
+    if (!Object.keys(areasById).length) return '';
+    if (ownerId) return `For ${esc(ownerName || 'a rep')}`;
+    const a = areaId && areasById[areaId];
+    return a ? `${esc(a.name)}${a.who.length ? ' · ' + esc(a.who.join(', ')) : ''}` : 'No area yet: the whole firm';
+  }
+  function assignSelect(kind, id, ownerId, byHand) {
+    if (!canAssign) return '';
+    return `<select class="assign" data-assign-${kind}="${esc(id)}" aria-label="Hand to a rep">
+      <option value=""${byHand ? '' : ' selected'}>${ownerId && !byHand ? 'As in the CRM' : 'By area'}</option>
+      ${teamReps.map(r => `<option value="${esc(r.id)}"${byHand && ownerId === r.id ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select>`;
+  }
+
   // ---------- Companies ----------
   let accountsCache = [];
   let openAcct = null;
@@ -245,6 +294,7 @@
       <div><h3>Type</h3><p class="${type ? '' : 'muted'}">${esc(type || 'Not set in the CRM')}</p></div>
       <div><h3>Contacts</h3>${contacts ? `<ul>${contacts}</ul>` : '<p class="muted">No contacts in the CRM yet.</p>'}</div>
       <div><h3>Open deals</h3>${deals ? `<ul>${deals}</ul>` : '<p class="muted">None.</p>'}</div>
+      ${areaOf[a.external_id] ? `<p class="wide"><span class="muted">Area:</span> ${esc(areaOf[a.external_id].name)}${areaOf[a.external_id].who.length ? ` · covered by ${esc(areaOf[a.external_id].who.join(', '))}` : ''}</p>` : ''}
       <p class="wide muted">${logged}${a.added_by_firm ? ' Added by your firm; on its way to AUDAC’s CRM.' : ''}</p>
       <div class="detail-actions"><a class="button-secondary" href="${logHref}">${AudacShell.icon('plus')}Log activity</a></div>
     </div>`;
@@ -275,6 +325,8 @@
     const show = filter === 'all' || filter === 'key';
     let rows = accountsCache.filter(a => hit(a._hay));
     if (filter === 'key') rows = rows.filter(a => a.key_reason);
+    if (repFilter === '__none') rows = rows.filter(a => !(areaOf[a.external_id] && areaOf[a.external_id].members.length));
+    else if (repFilter) rows = rows.filter(a => forRep(areaOf[a.external_id] && areaOf[a.external_id].members.length ? areaOf[a.external_id].members : allRepIds()));
     // Key accounts first when browsing; plain A-Z when searching.
     if (!query) rows.sort((x, y) => (!!y.key_reason - !!x.key_reason) || x.name.localeCompare(y.name));
     $('companies-section').hidden = !show || (!!query && !rows.length);
@@ -282,6 +334,8 @@
     const keyCount = accountsCache.filter(a => a.key_reason).length;
     $('companies-sub').textContent = query
       ? `${rows.length} ${rows.length === 1 ? 'company' : 'companies'} found.`
+      : repFilter
+        ? `${rows.length} ${rows.length === 1 ? 'company' : 'companies'} in this rep’s area.`
       : filter === 'key'
         ? `${rows.length} key accounts: TOP AUDAC LEADs and AUDAC partners in your territory.`
         : `${accountsCache.length} in AUDAC’s CRM` + (keyCount ? `, key accounts first.` : '.') + ' Tap one for contacts and address.';
@@ -328,17 +382,18 @@
     return `<li data-crm="${esc(d.crm_id)}">
       <div><b>${esc(d.project_name || '(no name)')}</b>
         <span class="sub">${where}</span>
+        ${whoLine(d.owner_id, d.owner_name, d.area_id) ? `<span class="sub who">${whoLine(d.owner_id, d.owner_name, d.area_id)}</span>` : ''}
         ${registered || value ? `<span class="deal-meta">${registered}${value}</span>` : ''}
         <span class="sub${overdue ? ' warn' : ''}">${dateLine}${overdue ? ' — date has passed. Still on?' : ''}</span>
         ${d.status === 'Open' ? ageLine(d.created_date, d.opportunity_type === 'Registered Project' ? 'Registered' : 'Created', !overdue) : ''}
         ${bomList}</div>
-      <div class="actions">${pending}${d.status === 'Open' ? `<button type="button" class="button-secondary" data-update="${esc(d.crm_id)}">${overdue ? 'Update status' : 'Update'}</button>` : ''}</div>
+      <div class="actions">${pending}${assignSelect('deal', d.crm_id, d.owner_id, d.owner_by_hand)}${d.status === 'Open' ? `<button type="button" class="button-secondary" data-update="${esc(d.crm_id)}">${overdue ? 'Update status' : 'Update'}</button>` : ''}</div>
     </li>`;
   }
 
   function renderDeals() {
     const show = filter === 'all' || filter === 'deals';
-    const rows = dealsCache.filter(d => hit(norm([d.project_name, d.account_name, d.location, d.stage, d.status, ...(d.bom || []).map(l => l.sku)].join(' '))));
+    const rows = dealsCache.filter(d => forItem(d.owner_id, d.area_id)).filter(d => hit(norm([d.project_name, d.account_name, d.location, d.stage, d.status, ...(d.bom || []).map(l => l.sku)].join(' '))));
     $('deals-section').hidden = !show || (!!query && !rows.length);
     if (!show) return 0;
     if (query) {
@@ -444,17 +499,19 @@
       : l.crm_status_reason === 'Qualified' ? `<span class="chip ok">${AudacShell.icon('check')}Followed up</span>` : '';
     return `<li data-lead="${esc(l.external_id)}">
       <div><b>${who}</b><span class="sub">${esc([place, originLine(l)].filter(Boolean).join(' · '))}</span>
+        ${whoLine(l.owner_id, l.owner_name, l.area_id) ? `<span class="sub who">${whoLine(l.owner_id, l.owner_name, l.area_id)}</span>` : ''}
         ${contact ? `<span class="lead-contact">${contact}</span>` : ''}
         ${ask ? `<p class="lead-desc">${esc(ask.length > 220 ? ask.slice(0, 220) + '…' : ask)}</p>` : ''}
         ${l.outcome_note ? `<span class="sub">Your note: ${esc(l.outcome_note)}</span>` : ''}
         </div>
-      <div class="actions">${status}${mine ? `<button type="button" class="button-secondary" data-lead-update="${esc(l.external_id)}">${l.outcome ? 'Update' : 'What came of it?'}</button>` : ''}</div>
+      <div class="actions">${status}${assignSelect('lead', l.external_id, l.owner_id, l.owner_by_hand)}${mine ? `<button type="button" class="button-secondary" data-lead-update="${esc(l.external_id)}">${l.outcome ? 'Update' : 'What came of it?'}</button>` : ''}</div>
     </li>`;
   }
 
   function renderLeads() {
     const show = filter === 'all' || filter === 'leads';
-    const found = leadsCache.filter(l => hit(norm([l.full_name, l.company, l.email, l.phone, l.city, l.state_code, l.subject, l.description].join(' '))));
+    const base = leadsCache.filter(l => forItem(l.owner_id, l.area_id));
+    const found = base.filter(l => hit(norm([l.full_name, l.company, l.email, l.phone, l.city, l.state_code, l.subject, l.description].join(' '))));
     $('leads-section').hidden = !show || (!!query && !found.length);
     if (!show) return 0;
     if (query) {
@@ -462,8 +519,8 @@
       $('leads-list').innerHTML = found.length ? `<ul class="list">${found.map(leadItem).join('')}</ul>` : '';
       return found.length;
     }
-    const current = leadsCache.filter(isActionable);
-    const earlier = leadsCache.filter(l => !isActionable(l));
+    const current = base.filter(isActionable);
+    const earlier = base.filter(l => !isActionable(l));
     const todo = current.filter(l => !followedUp(l));
     const done = current.filter(followedUp);
     $('leads-sub').textContent = current.length
@@ -476,7 +533,7 @@
       (earlier.length ? `<details class="older"><summary>Earlier leads from your territory (${earlier.length}) · for reference</summary>
         <p class="empty">Leads from more than ${FOLLOW_UP_DAYS} days ago, such as the InfoComm 2026 booth visitors, and web enquiries AVL Media Group answered. Shown as history; no follow-up is asked.</p>
         <ul class="list">${earlier.map(leadItem).join('')}</ul></details>` : '');
-    return leadsCache.length;
+    return base.length;
   }
 
   // Gold counts on the filters: leads waiting for a word, deals past their date.
@@ -621,8 +678,35 @@
     const n = renderLeads() + renderCompanies() + (renderDeals() || 0) + renderProjects();
     const nr = $('no-results');
     nr.hidden = !query || n > 0;
+    // Admins: what nobody is responsible for yet.
+    const nrn = $('no-rep-note');
+    const looseDeals = canAssign ? dealsCache.filter(d => d.status === 'Open' && noRep(d.owner_id, d.area_id)).length : 0;
+    const looseLeads = canAssign ? leadsCache.filter(l => isActionable(l) && !followedUp(l) && noRep(l.owner_id, l.area_id)).length : 0;
+    nrn.hidden = !(looseDeals || looseLeads) || repFilter === '__none' || !!query;
+    if (!nrn.hidden) nrn.innerHTML = `${[looseLeads ? `${looseLeads} ${looseLeads === 1 ? 'lead' : 'leads'}` : '', looseDeals ? `${looseDeals} open ${looseDeals === 1 ? 'deal' : 'deals'}` : ''].filter(Boolean).join(' and ')} fall in no area, so no rep is responsible yet. <a href="#" id="show-no-rep">Show them</a> and hand each to a rep.`;
     if (!nr.hidden) nr.innerHTML = `Nothing in your territory matches “${esc(query)}”. Not in AUDAC’s CRM yet? <a href="/form">Log activity</a> and add it as a new company.`;
   }
+
+  // Firm admins: hand a lead or deal to a rep, or show one rep's part.
+  document.addEventListener('change', async (e) => {
+    const sel = e.target.closest('select.assign');
+    if (!sel) return;
+    sel.disabled = true;
+    const isLead = 'assignLead' in sel.dataset;
+    const { error } = isLead
+      ? await client.rpc('assign_lead', { p_lead: sel.dataset.assignLead, p_profile: sel.value || null })
+      : await client.rpc('assign_deal', { p_crm_id: sel.dataset.assignDeal, p_profile: sel.value || null });
+    if (error) alert('Could not save: ' + error.message);
+    const { data } = await client.rpc(isLead ? 'get_my_leads' : 'get_my_deals');
+    if (data) { if (isLead) leadsCache = data; else dealsCache = data; }
+    renderAll();
+  });
+  document.addEventListener('click', (e) => {
+    if (e.target.id !== 'show-no-rep') return;
+    e.preventDefault();
+    $('rep-filter').value = '__none'; repFilter = '__none'; showAllCompanies = false; renderAll();
+  });
+  $('rep-filter').addEventListener('change', () => { repFilter = $('rep-filter').value; showAllCompanies = false; renderAll(); });
 
   $('q').addEventListener('input', () => {
     query = norm($('q').value.trim());
@@ -674,7 +758,7 @@
     if (!session) { window.location.href = '/login'; return; }
     // Slow networks: all five requests leave at once (the RPCs are firm-scoped
     // on the server, so they need nothing from the profile).
-    const dataP = Promise.all([client.rpc('get_my_territory'), client.rpc('get_my_deals'), client.rpc('get_my_leads'), client.rpc('get_rep_projects')]);
+    const dataP = Promise.all([client.rpc('get_my_territory'), client.rpc('get_my_deals'), client.rpc('get_my_leads'), client.rpc('get_rep_projects'), client.rpc('get_firm_areas')]);
     const [{ data: profile }, { data: firms }] = await Promise.all([
       client.from('profiles').select('*').eq('id', session.user.id).maybeSingle(),
       client.from('rep_firms').select('id, name'),
@@ -695,7 +779,8 @@
       return;
     }
     try { localStorage.setItem('audac_seen_territory', '1'); } catch { /* private mode */ }
-    const [acctRes, dealRes, leadRes, projRes] = await dataP;
+    const [acctRes, dealRes, leadRes, projRes, areaRes] = await dataP;
+    if (!areaRes.error) setAreas(areaRes.data);
     leadsCache = leadRes.data || [];
     dealsCache = dealRes.data || [];
     projectsCache = projRes.data || [];

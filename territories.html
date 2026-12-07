@@ -179,6 +179,8 @@
     </div>
     <p class="upload-hint" style="margin-top:-24px;">Map base: Lokal Profil / Theshibboleth, <a href="https://creativecommons.org/licenses/by-sa/2.5/" target="_blank" rel="noopener">CC BY-SA 2.5</a>, via Wikimedia Commons.</p>
 
+    <p class="upload-hint">A firm can split its territory into areas (which rep covers which states or ZIP codes, house accounts): see the Areas column below, or <a href="/areas">Who covers what</a>. Areas can only use the firm's own states; if you take a state away here, the areas that use it show a warning.</p>
+
     <p class="upload-hint">Territory and state assignments drive the CRM sync's state-based fallback matching (used when an account isn't under a rep firm's own parent account in Dataverse) and the CSV upload resolution. A state assigned to more than one firm is flagged below — the sync will only ever pick one, unless it's one of the documented postcode splits below.</p>
 
     <div id="uncovered-alert" style="display:none;"></div>
@@ -212,7 +214,7 @@
       </div>
     </div>
 <table class="territory-table">
-      <thead><tr><th>Rep Firm</th><th>Territory</th><th>States</th><th></th></tr></thead>
+      <thead><tr><th>Rep Firm</th><th>Territory</th><th>States</th><th>Areas inside the firm</th><th></th></tr></thead>
       <tbody id="firms-body"></tbody>
     </table>
 
@@ -263,6 +265,7 @@
   let editingFirmId = null;
   let zipRangesCache = []; // { id, rep_firm_id, state_code, zip3_start, zip3_end }
   let editingSplitId = null;
+  let areasByFirm = new Map(); // get_areas_overview(): areas inside each firm, and their gaps
   let accountsCache = []; // { name, state_code, country_code } -- only for the uncovered-states check below
 
   function zipRangeFor(code, firmId) {
@@ -431,6 +434,23 @@
     return firmsCache.filter(f => f.id !== excludeFirmId && Array.isArray(f.states) && f.states.includes(code));
   }
 
+  // The firm's own split into areas (who covers what). Areas may only use the
+  // firm's states; a state taken away here leaves those area lines without effect.
+  function areasCell(f) {
+    const o = areasByFirm.get(f.id);
+    const link = `/areas?firm=${encodeURIComponent(f.id)}`;
+    if (!o) return `<span class="muted">One area: the whole firm.</span> <a href="${link}">Split</a>`;
+    const list = (o.areas || []).map(a => `${escapeHtml(a.name)}${a.restricted ? ' (house)' : ''}${a.reps ? '' : ' <span class="split-note">no reps</span>'}`).join(', ');
+    const gaps = [];
+    if ((o.uncovered || []).length) gaps.push(`⚠ in no area: ${o.uncovered.join(', ')}`);
+    if ((o.outside || []).length) gaps.push(`⚠ areas still list ${o.outside.join(', ')} (not in the territory)`);
+    return `<a href="${link}">${(o.areas || []).length} areas</a>: ${list}${gaps.length ? '<br>' + gaps.join('<br>') : ''}`;
+  }
+  async function loadAreasOverview() {
+    const { data } = await client.rpc('get_areas_overview');
+    areasByFirm = new Map((data || []).map(r => [r.rep_firm_id, r]));
+  }
+
   function renderFirms() {
     renderMap();
     renderLegend();
@@ -449,6 +469,7 @@
           <td>${escapeHtml(f.name)}</td>
           <td><input type="text" class="territory-input" data-firm="${f.id}" value="${escapeHtml(f.territory || '')}"></td>
           <td class="states-list">${statesText}</td>
+          <td class="states-list">${areasCell(f)}</td>
           <td><button class="audac-btn-outline" data-edit-states="${f.id}">Edit States</button></td>
         </tr>
       `;
@@ -516,6 +537,7 @@
     }
     const firm = firmsCache.find(f => f.id === editingFirmId);
     if (firm) firm.states = checked;
+    await loadAreasOverview();
     saveNote.style.color = 'var(--green)';
     saveNote.textContent = 'Saved.';
     showRecalcBanner();
@@ -680,6 +702,7 @@
       client.from('rep_firms').select('id, name, territory, states').eq('status', 'active').order('name'),
       client.from('rep_firm_zip_ranges').select('id, rep_firm_id, state_code, zip3_start, zip3_end'),
       AudacData.all(client.from('crm_accounts').select('name, state_code, country_code').eq('country_code', 'US').not('state_code', 'is', null).order('external_id')),
+      loadAreasOverview(),
     ]);
     if (firmsRes.error) {
       document.getElementById('loading-note').textContent = 'Failed to load rep firms: ' + firmsRes.error.message;

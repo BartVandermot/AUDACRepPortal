@@ -319,7 +319,7 @@ const LEADS_SELECT = [
   "leadid", "fullname", "companyname", "emailaddress1", "telephone1", "mobilephone",
   "address1_city", "address1_stateorprovince", "address1_postalcode", "subject", "description",
   "leadsourcecode", "pvs_leadwebsource", "statecode", "statuscode", "createdon",
-  "_scp_countrylookup_value", "_parentaccountid_value",
+  "_scp_countrylookup_value", "_parentaccountid_value", "_parentcontactid_value",
 ].join(",");
 const LEADS_URL_BASE = `${DATAVERSE_ORG_URL}/api/data/v9.2/leads?$select=${LEADS_SELECT}`;
 const LEADS_URL_LEVELS = [
@@ -966,6 +966,7 @@ async function runPage(svc: any, phase: Phase, cursor: string | null, syncStarte
           crm_status_reason: fmt("statuscode"),
           created_on: r.createdon || null,
           parent_account_external_id: r._parentaccountid_value || null,
+          parent_contact_external_id: r._parentcontactid_value || null,
           rep_firm_id: repFirmId || null,
           last_synced_at: syncStartedAt || now,
         };

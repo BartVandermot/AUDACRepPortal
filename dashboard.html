@@ -679,7 +679,9 @@
   // Account, or a trade-show visitor from its territory. Followed up = the
   // rep reported on it, or it is Qualified in Dynamics. "Forwarded" itself is
   // a Disqualified reason in Dynamics and says nothing about follow-up.
-  let leadData = { leads: [], latest: new Map(), byLead: new Map() };
+  let leadData = { leads: [], latest: new Map(), byLead: new Map(), rep: new Map() };
+  // Which rep a lead is with, for firms that split their territory into areas (0086).
+  const leadRep = (l) => leadData.rep.get(l.external_id) || '';
   const LEAD_WAIT_DAYS = 14;
   const LEAD_OUTCOMES = { contacted: 'Contacted', meeting: 'Meeting or demo planned', project: 'Project or quote', not_relevant: 'Not interested / not relevant' };
   const leadAge = (l) => Math.floor((Date.now() - new Date(l.created_on).getTime()) / 86400000);
@@ -708,8 +710,8 @@
         <td>${new Date(f.created_at).toLocaleDateString()}</td><td>${escapeHtml(leadName(f.lead_external_id))}</td>
         <td>${escapeHtml(LEAD_OUTCOMES[f.outcome] || f.outcome)}</td><td>${escapeHtml(f.note || '')}</td><td>${escapeHtml(f.submitted_by_name || '')}</td></tr>`).join('')}</tbody></table>` : '';
     const wait = s.late.length ? `<div class="ah-label">Waiting for follow-up, oldest first${s.late.length > 10 ? ` (10 of ${s.late.length})` : ''}</div>
-      <table class="detail"><thead><tr><th>Lead</th><th>City / State</th><th>Source</th><th>Waiting</th></tr></thead><tbody>${s.late.slice(0, 10).map(l => `<tr>
-        <td>${escapeHtml([l.company, l.full_name].filter(Boolean).join(' · '))}</td><td>${escapeHtml(place(l))}</td>
+      <table class="detail"><thead><tr><th>Lead</th><th>City / State</th>${s.late.some(leadRep) ? '<th>Rep</th>' : ''}<th>Source</th><th>Waiting</th></tr></thead><tbody>${s.late.slice(0, 10).map(l => `<tr>
+        <td>${escapeHtml([l.company, l.full_name].filter(Boolean).join(' · '))}</td><td>${escapeHtml(place(l))}</td>${s.late.some(leadRep) ? `<td>${escapeHtml(leadRep(l))}</td>` : ''}
         <td>${l.route === 'trade_show' ? 'Trade show' : 'Forwarded'}</td><td>${leadAge(l)} days</td></tr>`).join('')}</tbody></table>` : '';
     return summary + rep + wait;
   }
@@ -1227,7 +1229,7 @@
     const byId = new Map(leadData.leads.map(l => [l.external_id, l]));
     return `<p>${s.done.length} of ${s.handed.length} leads followed up (${Math.round(s.rate * 100)}%). ${s.late.length ? `${s.late.length} waiting for more than ${LEAD_WAIT_DAYS} days.` : 'None waiting for more than ' + LEAD_WAIT_DAYS + ' days.'}</p>
       ${reported.length ? `<table><thead><tr><th>Reported</th><th>Lead</th><th>Outcome</th><th>Note</th></tr></thead><tbody>${reported.map(f => `<tr><td>${new Date(f.created_at).toLocaleDateString()}</td><td>${byId.get(f.lead_external_id) ? name(byId.get(f.lead_external_id)) : ''}</td><td>${escapeHtml(LEAD_OUTCOMES[f.outcome] || f.outcome)}</td><td>${escapeHtml(f.note || '')}</td></tr>`).join('')}</tbody></table>` : ''}
-      ${s.late.length ? `<p><b>To discuss: oldest leads without follow-up</b></p><table><thead><tr><th>Lead</th><th>City / State</th><th>Waiting</th></tr></thead><tbody>${s.late.slice(0, 10).map(l => `<tr><td>${name(l)}</td><td>${escapeHtml([l.city, l.state_code].filter(Boolean).join(', '))}</td><td>${leadAge(l)} days</td></tr>`).join('')}</tbody></table>` : ''}`;
+      ${s.late.length ? `<p><b>To discuss: oldest leads without follow-up</b></p><table><thead><tr><th>Lead</th><th>City / State</th>${s.late.some(leadRep) ? '<th>Rep</th>' : ''}<th>Waiting</th></tr></thead><tbody>${s.late.slice(0, 10).map(l => `<tr><td>${name(l)}</td><td>${escapeHtml([l.city, l.state_code].filter(Boolean).join(', '))}</td>${s.late.some(leadRep) ? `<td>${escapeHtml(leadRep(l))}</td>` : ''}<td>${leadAge(l)} days</td></tr>`).join('')}</tbody></table>` : ''}`;
   }
 
   function openAgendaWindow(row, month, activities, pipeline, education, existingNotes, repByCreator) {
@@ -1535,7 +1537,7 @@
   let ops = null;
   const NOT_ASSIGNABLE = new Set(['Independent Rep Firm', 'Competitor', 'Supplier']);
   async function loadOpsData() {
-    const [accts, zips, blocking, manualContacts, reps, skipped, lastPipe, lastEdu, sellAny, lastRuns, lastOkRun, lastEduBatch, dealUpdates, usage, leadWins, leadRows, leadFus, openQuestions, feedOpen] = await Promise.all([
+    const [accts, zips, blocking, manualContacts, reps, skipped, lastPipe, lastEdu, sellAny, lastRuns, lastOkRun, lastEduBatch, dealUpdates, usage, leadWins, leadRows, leadFus, openQuestions, feedOpen, leadReps] = await Promise.all([
       AudacData.all(client.from('crm_accounts').select('name_key, source, rep_firm_id, relationship_type, state_code, country_code, is_active, last_synced_at').order('external_id')),
       client.from('rep_firm_zip_ranges').select('state_code'),
       client.from('crm_contacts').select('external_id', { count: 'exact', head: true }).eq('blocks_pipeline_sync', true),
@@ -1556,6 +1558,7 @@
       AudacData.all(client.from('lead_followups').select('id, lead_external_id, rep_firm_id, outcome, note, created_at, submitted_by_name').order('created_at', { ascending: false }).order('id')),
       client.from('rep_questions').select('id', { count: 'exact', head: true }).eq('status', 'open'),
       client.rpc('rep_feed_open_count'),
+      client.rpc('get_lead_reps'),
     ]);
     {
       const latest = new Map(), byLead = new Map();
@@ -1569,7 +1572,7 @@
       const leads = (leadRows.data || []).filter(l => l.rep_firm_id && (l.route === 'rep' || l.route === 'trade_show')
         && (l.created_on || '') >= since
         && (['Forwarded', 'Qualified'].includes(l.crm_status_reason) || latest.has(l.external_id)));
-      leadData = { leads, latest, byLead };
+      leadData = { leads, latest, byLead, rep: new Map((leadReps.data || []).map(r => [r.external_id, r.rep])) };
     }
     // Test accounts (a manager trying the app as a rep) never count as a firm's rep.
     // ...nor does a new sign-up AUDAC hasn't approved yet (0081).

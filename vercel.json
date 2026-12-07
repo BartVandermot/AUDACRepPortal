@@ -73,6 +73,10 @@
       "destination": "/feeds.html"
     },
     {
+      "source": "/areas",
+      "destination": "/areas.html"
+    },
+    {
       "source": "/feed-guide",
       "destination": "/feed-guide.html"
     }

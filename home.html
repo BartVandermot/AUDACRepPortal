@@ -197,8 +197,9 @@
         <section class="team surface-card" id="team" aria-labelledby="team-h" hidden>
           <h3 class="card-title" id="team-h">Your team</h3>
           <p class="sub" id="team-sub"></p>
+          <p class="sub" id="team-areas" hidden>Which rep covers which part of your territory, and house accounts: <a href="/areas">Who covers what</a>.</p>
           <div style="overflow-x:auto;"><table>
-            <thead><tr><th>Rep</th><th>This month</th><th>Last month</th><th>Last activity</th><th>Last sign-in</th></tr></thead>
+            <thead><tr><th>Rep</th><th>This month</th><th>Last month</th><th>Last activity</th><th>Leads waiting</th><th>Open deals</th><th>Last sign-in</th></tr></thead>
             <tbody id="team-body"></tbody>
           </table></div>
         </section>
@@ -477,11 +478,14 @@
     const days = (iso) => iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400000) : null;
     const ago = (iso) => { const d = days(iso); return d === null ? 'never' : d === 0 ? 'today' : d === 1 ? 'yesterday' : `${d} days ago`; };
     $('team-sub').textContent = `${rows.length} rep${rows.length === 1 ? '' : 's'} on the portal.`;
+    $('team-areas').hidden = false;
     $('team-body').innerHTML = rows.map(r => `<tr>
         <td class="who"><b>${esc(r.full_name || r.email)}</b>${r.is_rep_admin ? ' <span class="chip">Admin</span>' : ''}</td>
         <td class="num" data-label="This month">${r.acts_this_month}</td>
         <td class="num" data-label="Last month">${r.acts_prev_month}</td>
         <td data-label="Last activity">${r.last_activity_date ? ago(r.last_activity_date + 'T12:00:00') : 'nothing logged yet'}</td>
+        <td class="num" data-label="Leads waiting">${r.leads_waiting ? `<a href="/territory#leads">${r.leads_waiting}</a>` : 0}</td>
+        <td class="num" data-label="Open deals">${r.deals_open || 0}${r.deals_past_date ? ` <span class="chip warn">${r.deals_past_date} past date</span>` : ''}</td>
         <td data-label="Last sign-in">${ago(r.last_sign_in_at)}</td></tr>`).join('');
     $('team').hidden = false;
   }

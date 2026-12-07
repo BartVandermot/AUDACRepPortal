@@ -482,7 +482,7 @@
       const matches = error ? [] : (data || []);
       list.innerHTML = matches.map(a => `
         <div class="combo-item" data-external-id="${escapeHtml(a.external_id)}" data-name="${escapeHtml(a.name)}">
-          ${escapeHtml(a.name)}${a.city || a.state_code ? ` <span class="combo-item-sub">${escapeHtml([a.city, a.state_code].filter(Boolean).join(', '))}</span>` : ''}
+          ${escapeHtml(a.name)}${a.city || a.state_code || a.area_note ? ` <span class="combo-item-sub">${escapeHtml([a.city, a.state_code, a.area_note].filter(Boolean).join(', ').replace(/, ([^,]*area)$/, ' · $1'))}</span>` : ''}
         </div>
       `).join('') + `<div class="combo-item combo-item-new" data-new="1">+ Add "${escapeHtml(q)}" as a new company</div>`;
       list.hidden = false;
