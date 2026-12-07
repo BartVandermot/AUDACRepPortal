@@ -362,7 +362,7 @@
     if (error) { $('lk-out').textContent = 'Could not look it up: ' + error.message; return; }
     $('lk-out').innerHTML = r
       ? `<b>${esc(r.name)}</b>: ${r.reps.length ? esc(r.reps.join(', ')) : 'no reps yet, so the whole firm'}.`
-      : `No area covers ${esc(st)}${zip ? ' ' + esc(zip) : ''}${/^(IL|WI|illinois|wisconsin)$/i.test(st) && !zip ? ' as a whole: add the ZIP code' : ''}. It goes to the whole firm.`;
+      : `No area covers ${esc(st)}${zip ? ' ' + esc(zip) : ''}${!zip && (data.areas || []).some(ar => (ar.rules || []).some(r => r.from != null && r.state === st.toUpperCase())) ? ' as a whole: add the ZIP code' : ''}. It goes to the whole firm.`;
   });
 
   // ---------- Companies ----------
