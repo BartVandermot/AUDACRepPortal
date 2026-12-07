@@ -314,7 +314,9 @@ const OPPORTUNITIES_URL_LEVELS = [
 
 // Leads (Read granted to the "Rep Portal Sync" role on 2026-11-05): only
 // US/Canada leads created since Intellimix became distributor -- the ones
-// AUDAC forwards to the rep firms and wants a follow-up on.
+// AUDAC forwards to the rep firms and wants a follow-up on. A lead that later
+// leaves that filter (country corrected) is caught by the sweep at the end of
+// the leads phase.
 const LEADS_SELECT = [
   "leadid", "fullname", "companyname", "emailaddress1", "telephone1", "mobilephone",
   "address1_city", "address1_stateorprovince", "address1_postalcode", "subject", "description",
@@ -939,12 +941,21 @@ async function runPage(svc: any, phase: Phase, cursor: string | null, syncStarte
 
       let matched = 0, unassigned = 0;
       const now = new Date().toISOString();
-      const upserts = rows.map((r: any) => {
-        const isCanada = r._scp_countrylookup_value === COUNTRY_GUID_CA;
+      // One lead row. The country comes from the lead's own country GUID:
+      // US or Canada are routed as before; any other country (a lead whose
+      // country was corrected in Dynamics, see the sweep below) belongs to no
+      // rep firm and gets no US state. otherIso resolves such a GUID to its
+      // ISO code (null when unknown -- never guessed as US).
+      const toRow = (r: any, otherIso: (guid: string | null) => string | null) => {
+        const countryGuid: string | null = r._scp_countrylookup_value || null;
+        const isCanada = countryGuid === COUNTRY_GUID_CA;
+        const isUs = countryGuid === COUNTRY_GUID_US;
+        const countryCode = isCanada ? "CA" : isUs ? "US" : otherIso(countryGuid);
         const zip = r.address1_postalcode || null;
-        const stateCode = isCanada ? null : (normalizeState(r.address1_stateorprovince) || stateFromZip(zip));
-        const repFirmId = (r._parentaccountid_value && firmByOwnAccount.get(r._parentaccountid_value))
-          || (isCanada ? PAG_CANADA_FIRM_ID : firmForState(stateCode, zip));
+        const stateCode = isUs ? (normalizeState(r.address1_stateorprovince) || stateFromZip(zip)) : null;
+        const repFirmId = !(isUs || isCanada) ? null
+          : (r._parentaccountid_value && firmByOwnAccount.get(r._parentaccountid_value))
+            || (isCanada ? PAG_CANADA_FIRM_ID : firmForState(stateCode, zip));
         if (repFirmId) matched++; else unassigned++;
         const fmt = (k: string) => r[`${k}@OData.Community.Display.V1.FormattedValue`] ?? null;
         return {
@@ -957,7 +968,7 @@ async function runPage(svc: any, phase: Phase, cursor: string | null, syncStarte
           state_raw: r.address1_stateorprovince || null,
           state_code: stateCode,
           zip,
-          country_code: isCanada ? "CA" : "US",
+          country_code: countryCode,
           subject: r.subject || null,
           description: r.description ? String(r.description).slice(0, 2000) : null,
           source: fmt("leadsourcecode"),
@@ -970,12 +981,77 @@ async function runPage(svc: any, phase: Phase, cursor: string | null, syncStarte
           rep_firm_id: repFirmId || null,
           last_synced_at: syncStartedAt || now,
         };
-      });
+      };
+      // The main fetch only holds US/Canada leads, so otherIso is never needed.
+      const upserts = rows.map((r: any) => toRow(r, () => null));
       if (upserts.length) {
         const { error } = await svc.from("crm_leads").upsert(upserts, { onConflict: "external_id" });
         if (error) throw new Error(`crm_leads upsert failed: ${error.message}`);
       }
-      return ({ phase: "leads", done: !nextLink, nextCursor: nextLink, processed: upserts.length, matched, unassigned, filterLevel });
+
+      // Last page of a logged full run: a lead synced before that this run
+      // didn't see has left the US/Canada filter -- in practice its country
+      // was corrected in Dynamics (e.g. a German company first filed as US).
+      // Re-read exactly those leads from Dynamics (read-only) and rewrite them
+      // with their real country, which takes them away from the rep firm.
+      // Leads Dynamics no longer returns (deleted) are left as they are and
+      // only counted. Never deleted here: follow-ups live in lead_followups.
+      let movedOut = 0, notInDynamics = 0, sweepError: string | null = null;
+      if (!nextLink && syncStartedAt) {
+        const { data: unseen, error: unseenErr } = await svc.from("crm_leads")
+          .select("external_id, country_code")
+          .or(`last_synced_at.is.null,last_synced_at.lt.${syncStartedAt}`)
+          .limit(500);
+        if (unseenErr) throw new Error(`crm_leads unseen lookup failed: ${unseenErr.message}`);
+        const unseenIds: string[] = (unseen || []).map((u: any) => u.external_id);
+        // A country code set by hand earlier is kept when the lookup gives none.
+        const knownCc = new Map<string, string | null>((unseen || []).map((u: any) => [u.external_id, u.country_code]));
+        const found: any[] = [];
+        for (let i = 0; i < unseenIds.length && !sweepError; i += 50) {
+          const filter = unseenIds.slice(i, i + 50).map((id) => `leadid eq ${id}`).join(" or ");
+          let url: string | null = `${LEADS_URL_BASE}&$filter=${encodeURIComponent(filter)}`;
+          while (url) {
+            const page = await fetchOnePage(url, token);
+            if (page.status !== 200) { sweepError = `leads ${page.status}: ${(page.bodyText || "").slice(0, 300)}`; break; }
+            found.push(...page.rows);
+            url = page.nextLink;
+          }
+        }
+        if (!sweepError) {
+          notInDynamics = unseenIds.length - found.length;
+          // ISO codes of the countries these leads moved to. Best-effort: if the
+          // sync role can't read the Country table, the code stays null.
+          const isoByGuid = new Map<string, string | null>();
+          for (const r of found) {
+            const g = r._scp_countrylookup_value;
+            if (!g || g === COUNTRY_GUID_US || g === COUNTRY_GUID_CA || isoByGuid.has(g)) continue;
+            let iso: string | null = null;
+            const res = await fetch(`${DATAVERSE_ORG_URL}/api/data/v9.2/scp_countries(${g})?$select=scp_iso`, {
+              headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "OData-MaxVersion": "4.0", "OData-Version": "4.0" },
+            });
+            if (res.ok) {
+              const code = String((await res.json())?.scp_iso || "").trim().toUpperCase();
+              if (/^[A-Z]{2}$/.test(code)) iso = code;
+            } else {
+              await res.body?.cancel();
+            }
+            isoByGuid.set(g, iso || normalizeCountry(r["_scp_countrylookup_value@OData.Community.Display.V1.FormattedValue"]));
+          }
+          const [pageMatched, pageUnassigned] = [matched, unassigned];
+          const sweepRows = found.map((r: any) => toRow(r, (g) => (g ? isoByGuid.get(g) ?? null : null)));
+          [matched, unassigned] = [pageMatched, pageUnassigned];
+          for (const x of sweepRows as any[]) {
+            const prev = knownCc.get(x.external_id);
+            if (!x.country_code && prev && prev !== "US" && prev !== "CA") x.country_code = prev;
+          }
+          movedOut = sweepRows.filter((x: any) => x.country_code !== "US" && x.country_code !== "CA").length;
+          if (sweepRows.length) {
+            const { error } = await svc.from("crm_leads").upsert(sweepRows, { onConflict: "external_id" });
+            if (error) throw new Error(`crm_leads sweep upsert failed: ${error.message}`);
+          }
+        }
+      }
+      return ({ phase: "leads", done: !nextLink, nextCursor: nextLink, processed: upserts.length, matched, unassigned, movedOut, notInDynamics, sweepError, filterLevel });
     }
 }
 
@@ -1060,6 +1136,7 @@ function mergeSummary(summary: Record<string, any>, phase: Phase, result: Record
     if (typeof v === "number") cur[k] = (cur[k] || 0) + v;
   }
   if (result.filterLevel) cur.filterLevel = result.filterLevel;
+  if (result.sweepError) cur.sweepError = result.sweepError;
   summary[phase] = cur;
   return summary;
 }
