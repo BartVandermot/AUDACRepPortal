@@ -106,8 +106,10 @@ Content-Type: application/json</pre>
     "full_name": "Jane Smith", "company": "Lincoln High School", "email": "…", "phone": "…",
     "city": "Omaha", "state": "NE", "zip": "68102", "country": "US",
     "subject": "Ceiling speakers for 12 classrooms", "description": "…", "source": "Website",
-    "follow_up": true, "outcome": null, "outcome_note": null, "outcome_at": null } ] }</pre>
-    <p style="margin-top:12px;"><code>follow_up: false</code> means the lead is for your information only; AUDAC doesn't expect a report on it. Please treat this data like your own customer data: these people asked AUDAC to be contacted about AUDAC products.</p>
+    "follow_up": true, "area": "Eastern Wisconsin &amp; Northern Illinois",
+    "rep_emails": ["rep1@yourfirm.com", "rep2@yourfirm.com"],
+    "outcome": null, "outcome_note": null, "outcome_at": null } ] }</pre>
+    <p style="margin-top:12px;"><code>follow_up: false</code> means the lead is for your information only; AUDAC doesn't expect a report on it. <code>rep_emails</code> says who the lead is for: the rep your admin handed it to on the portal, otherwise the reps of the area it falls in (<code>area</code>, as your admin set it up on the portal's Areas page). Use it to assign the lead's owner in your CRM. An empty list means the whole firm: your admin decides. Please treat this data like your own customer data: these people asked AUDAC to be contacted about AUDAC products.</p>
     <h3>Report back</h3>
     <pre>{ "type": "lead_followup", "lead_id": "89365033-…", "status": "Contacted",
   "note": "Called, site visit next week", "rep_email": "rep@yourfirm.com" }</pre>
