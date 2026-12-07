@@ -69,6 +69,7 @@
 
   .link-btn { background: none; border: none; padding: 0; font: inherit; font-size: 12px; cursor: pointer; text-decoration: underline; color: var(--audac-black); margin-right: 10px; }
   .link-btn.danger { color: var(--red); }
+  .small-muted { font-size: 11.5px; color: var(--color-text-muted); }
   select.needs-choice { outline: 2px solid var(--amber); outline-offset: 1px; }
   .import-history { margin-top: 14px; }
   .import-history:empty { display: none; }
@@ -1532,9 +1533,21 @@
       ? `${rows.length} projects from ${new Set(rows.map(r => r.rep_firm_id)).size} firm(s) · ${rows.filter(r => r.status === 'Open' && !r.registered).length} open and not registered with AVL`
       : '';
     if (!rows.length) { tbody.innerHTML = '<tr><td colspan="10" class="empty-note">No rep firm has uploaded projects yet.</td></tr>'; return; }
-    tbody.innerHTML = rows.map(r => `<tr>
+    // Dealer: the company it is linked to in the CRM (that one goes to Dynamics
+    // as "Involved installer"), or a button to pick it; the pick is remembered
+    // for the firm's other projects with the same dealer name (migration 0093).
+    const dealerCell = (r) => {
+      if (!r.dealer_name && !r.dealer_account_external_id) return '';
+      const linked = r.dealer_account_external_id && r.dealer_account_name;
+      const sameName = linked && r.dealer_account_name.trim().toLowerCase() === String(r.dealer_name || '').trim().toLowerCase();
+      return `${escapeHtml(r.dealer_name || '')}${linked
+        ? `${sameName ? '' : `<br><span class="small-muted">CRM: ${escapeHtml(r.dealer_account_name)}${r.dealer_account_city ? ', ' + escapeHtml(r.dealer_account_city) : ''}</span>`}<br><button type="button" class="link-btn" data-pick-dealer="${r.id}">Change</button>`
+        : `<br><span class="small-muted">Not linked to a CRM company</span><br><button type="button" class="link-btn" data-pick-dealer="${r.id}">Pick company</button>`}`;
+    };
+    repProjectsCache = rows;
+    tbody.innerHTML = rows.map(r => `<tr data-project-row="${r.id}">
       <td>${escapeHtml(firmName(r.rep_firm_id))}</td><td>${escapeHtml(r.project_name)}</td><td>${escapeHtml(r.location || '')}</td>
-      <td>${escapeHtml(r.dealer_name || '')}</td><td>${escapeHtml(r.stage || '')}</td>
+      <td>${dealerCell(r)}</td><td>${escapeHtml(r.stage || '')}</td>
       <td><span class="status-badge ${r.status === 'Won' ? 'won' : r.status === 'Lost' ? 'lost' : 'open'}">${r.status}</span></td>
       <td>${fmtUsd0(r.value_usd)}</td><td>${r.expected_close_date || ''}</td>
       <td>${r.registered ? 'Registered' + (r.crm_project_name ? ` (${escapeHtml(r.crm_project_name)})` : '') + (r.matched_by === 'rep' ? ' · confirmed by rep' : '')
@@ -1543,6 +1556,73 @@
         : (r.status === 'Open' ? '<b>Not registered</b>' : '')}</td>
       <td title="${escapeHtml(r.crm_push_error || '')}">${r.suggested_crm_id ? 'On hold' : ({ sent: r.dynamics_closed_at ? 'Closed' : 'Sent', waiting: 'Waiting', skipped: '—', failed: 'Failed' })[r.crm_push_status] || ''}${r.crm_push_status === 'failed' && r.crm_push_error ? ': ' + escapeHtml(r.crm_push_error.slice(0, 80)) : ''}</td></tr>`).join('');
   }
+
+  // Manager picks the CRM company behind a project's dealer name.
+  let repProjectsCache = [];
+  let dealerSearchTimer = null;
+  const repFirmName = (fid) => (firmsCache.find(f => f.id === fid) || {}).name || 'no rep firm';
+  async function searchDealerAccounts(row, project) {
+    const q = row.querySelector('[data-dealer-q]').value.replace(/[%_,()*]/g, ' ').trim();
+    const sel = row.querySelector('[data-dealer-sel]');
+    if (q.length < 2) { sel.innerHTML = '<option value="">Type at least 2 letters…</option>'; return; }
+    // The firm's own companies first, then the rest of the CRM. Nothing for the
+    // full name ("Gattuso's Music and More")? Try its first word.
+    const find = async (term) => {
+      const base = () => client.from('crm_accounts').select('external_id, name, city, state_code, rep_firm_id')
+        .eq('is_active', true).ilike('name', `%${term}%`).order('name');
+      const [own, all] = await Promise.all([base().eq('rep_firm_id', project.rep_firm_id).limit(40), base().limit(40)]);
+      const error = own.error || all.error;
+      const seen = new Set();
+      const rows = [...(own.data || []), ...(all.data || [])].filter(a => !seen.has(a.external_id) && seen.add(a.external_id));
+      return { rows, error };
+    };
+    const ticket = row.dataset.ticket = String(Date.now() + Math.random());
+    let { rows: list, error } = await find(q);
+    const firstWord = q.split(/\s+/).find(w => w.replace(/\W/g, '').length >= 3);
+    if (!error && !list.length && firstWord && firstWord !== q) ({ rows: list, error } = await find(firstWord));
+    if (row.dataset.ticket !== ticket) return;   // a newer search is running
+    if (error) { sel.innerHTML = `<option value="">${escapeHtml(error.message)}</option>`; return; }
+    sel.innerHTML = list.length
+      ? list.map(a => `<option value="${escapeHtml(a.external_id)}"${a.external_id === project.dealer_account_external_id ? ' selected' : ''}>${escapeHtml(a.name)}${a.city ? ' · ' + escapeHtml(a.city) : ''}${a.state_code ? ', ' + escapeHtml(a.state_code) : ''}${a.rep_firm_id === project.rep_firm_id ? '' : ' (' + escapeHtml(repFirmName(a.rep_firm_id)) + ')'}${String(a.external_id).startsWith('manual:') ? ' – not in Dynamics yet' : ''}</option>`).join('')
+      : '<option value="">No company with that name in the CRM</option>';
+  }
+
+  document.getElementById('rep-projects-results').addEventListener('click', (e) => {
+    const pick = e.target.closest('[data-pick-dealer]');
+    if (!pick) return;
+    const id = pick.dataset.pickDealer;
+    const project = repProjectsCache.find(p => p.id === id);
+    const tr = pick.closest('tr');
+    const open = tr.nextElementSibling && tr.nextElementSibling.dataset.dealerPicker === id;
+    document.querySelectorAll('[data-dealer-picker]').forEach(x => x.remove());
+    if (open || !project) return;
+    const row = document.createElement('tr');
+    row.dataset.dealerPicker = id;
+    row.innerHTML = `<td colspan="10"><div class="toolbar" style="margin:0;">
+      <div><label for="dealer-q-${id}">Find “${escapeHtml(project.dealer_name || '')}” in the CRM</label>
+        <input type="text" id="dealer-q-${id}" data-dealer-q value="${escapeHtml(project.dealer_name || '')}"></div>
+      <div><label for="dealer-sel-${id}">Company</label>
+        <select id="dealer-sel-${id}" data-dealer-sel style="min-width:260px;max-width:100%;"><option value="">Searching…</option></select></div>
+      <div><label>&nbsp;</label><button type="button" class="audac-btn" data-dealer-save>Link</button>
+        <button type="button" class="link-btn" data-dealer-cancel>Cancel</button></div>
+    </div><div class="upload-hint" style="margin-top:6px;">Companies of ${escapeHtml(repFirmName(project.rep_firm_id))} come first; pick one of theirs and the firm's other projects with this dealer name are linked too. The choice stays when the rep uploads again (unless the dealer name changes in their CRM). The dealer's location decides which area of the firm sees the project.${project.dynamics_id && !project.dynamics_closed_at && project.status === 'Open' && !project.crm_id ? ' The opportunity in Dynamics gets the company as Involved installer within a few minutes.' : ''} Not in the list? Add the company to the CRM first.</div></td>`;
+    tr.after(row);
+    searchDealerAccounts(row, project);
+    row.querySelector('[data-dealer-q]').addEventListener('input', () => {
+      clearTimeout(dealerSearchTimer);
+      dealerSearchTimer = setTimeout(() => searchDealerAccounts(row, project), 250);
+    });
+    row.querySelector('[data-dealer-cancel]').addEventListener('click', () => row.remove());
+    row.querySelector('[data-dealer-save]').addEventListener('click', async (ev) => {
+      const accountId = row.querySelector('[data-dealer-sel]').value;
+      if (!accountId) { alert('Pick a company first.'); return; }
+      ev.target.disabled = true;
+      const { data, error } = await client.rpc('set_rep_project_dealer', { p_project_id: id, p_account_external_id: accountId });
+      if (error) { alert('Could not link: ' + error.message); ev.target.disabled = false; return; }
+      if (data && data.others_linked > 0) alert(`Linked to ${data.account}. ${data.others_linked} other project(s) with the same dealer name were linked too.`);
+      await loadRepProjects();
+    });
+  });
 
   async function loadPriceListStatus() {
     const el = document.getElementById('price-list-status');

@@ -142,17 +142,11 @@ async function linkAccountLocally(svc: any, m: any, targetId: string, country: s
     });
     if (error) throw new Error(`local insert: ${error.message}`);
   }
-  // Contacts first, so no activity points at a contact of another company.
-  for (const [table, col, filter] of [
-    ["crm_contacts", "parent_account_external_id", { source: "manual" }],
-    ["activity_entries", "account_external_id", {}],
-    ["pipeline_entries", "account_external_id", {}],
-  ] as const) {
-    let q = svc.from(table).update({ [col]: targetId }).eq(col, m.external_id);
-    for (const [k, v] of Object.entries(filter)) q = q.eq(k, v);
-    const { error } = await q;
-    if (error) throw new Error(`local ${table}: ${error.message}`);
-  }
+  // Everything that points at the temporary id moves along: contacts,
+  // activities, deals, project dealers, area choices, remembered feed names
+  // (one place for all of them: relink_crm_account_refs, migration 0093).
+  const { error: relErr } = await svc.rpc("relink_crm_account_refs", { p_old: m.external_id, p_new: targetId });
+  if (relErr) throw new Error(`local relink: ${relErr.message}`);
   const { error: delErr } = await svc.from("crm_accounts").delete().eq("external_id", m.external_id).eq("source", "manual");
   if (delErr) throw new Error(`local cleanup: ${delErr.message}`);
 }
@@ -167,10 +161,8 @@ async function linkContactLocally(svc: any, m: any, targetId: string) {
     });
     if (error) throw new Error(`local insert: ${error.message}`);
   }
-  for (const [table, col] of [["activity_entries", "contact_external_id"], ["profiles", "crm_contact_external_id"]] as const) {
-    const { error } = await svc.from(table).update({ [col]: targetId }).eq(col, m.external_id);
-    if (error) throw new Error(`local ${table}: ${error.message}`);
-  }
+  const { error: relErr } = await svc.rpc("relink_crm_contact_refs", { p_old: m.external_id, p_new: targetId });
+  if (relErr) throw new Error(`local relink: ${relErr.message}`);
   const { error: delErr } = await svc.from("crm_contacts").delete().eq("external_id", m.external_id).eq("source", "manual");
   if (delErr) throw new Error(`local cleanup: ${delErr.message}`);
 }

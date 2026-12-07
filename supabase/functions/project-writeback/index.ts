@@ -67,7 +67,7 @@ async function dvToken(): Promise<string> {
   return tokenCache!;
 }
 // deno-lint-ignore no-explicit-any
-async function dv(method: "GET" | "POST" | "PATCH", path: string, body?: unknown, extra: Record<string, string> = {}): Promise<{ ok: boolean; status: number; data: any; error: string }> {
+async function dv(method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown, extra: Record<string, string> = {}): Promise<{ ok: boolean; status: number; data: any; error: string }> {
   const res = await fetch(`${API}/${path}`, {
     method,
     headers: {
@@ -156,9 +156,14 @@ async function pushOne(svc: any, p: any, firm: { name: string; account: string |
     "customerid_account@odata.bind": `/accounts(${CUSTOMER_INTELLIMIX})`,
   };
   if (firm.account) body["pvs_RepFirmId@odata.bind"] = `/accounts(${firm.account})`;
-  if (p.dealer_account_external_id && !String(p.dealer_account_external_id).startsWith("manual:")) {
-    body["pvs_involvedinstallerid@odata.bind"] = `/accounts(${p.dealer_account_external_id})`;
-  }
+  // Involved installer = the dealer, once it's a company in Dynamics. When the
+  // rep's dealer changed to one that isn't (or not yet), the installer the
+  // portal put there earlier comes off again (dynamics_installer_id, 0094);
+  // one someone set by hand in Dynamics is never touched.
+  const installer = p.dealer_account_external_id && !String(p.dealer_account_external_id).startsWith("manual:")
+    ? String(p.dealer_account_external_id) : null;
+  if (installer) body["pvs_involvedinstallerid@odata.bind"] = `/accounts(${installer})`;
+  const clearInstaller = !installer && !!p.dynamics_installer_id && !!p.dynamics_id;
 
   // Open again in the rep's CRM (or in the app) after we closed it: reopen our own
   // opportunity first; Dynamics refuses updates to a closed one.
@@ -191,9 +196,19 @@ async function pushOne(svc: any, p: any, firm: { name: string; account: string |
   }
   if (!r.ok) throw new Error(r.error);
   const oppId = r.data?.opportunityid || p.dynamics_id;
+  if (clearInstaller) {
+    // Only if it is still the one the portal set.
+    const cur = await dv("GET", `opportunities(${oppId})?$select=_pvs_involvedinstallerid_value`);
+    if (!cur.ok) throw new Error(`Reading the installer failed: ${cur.error}`);
+    if (cur.data?._pvs_involvedinstallerid_value === p.dynamics_installer_id) {
+      const del = await dv("DELETE", `opportunities(${oppId})/pvs_involvedinstallerid/$ref`);
+      if (!del.ok) throw new Error(`Removing the old installer failed: ${del.error}`);
+    }
+  }
   await setRow(svc, p.id, {
     dynamics_id: oppId, crm_push_status: "sent", crm_push_error: null,
     crm_pushed_at: new Date().toISOString(), written_to_dynamics_at: new Date().toISOString(),
+    dynamics_installer_id: installer,
   });
   return { project: p.project_name, result: p.dynamics_id ? "updated" : "written", id: oppId };
 }
