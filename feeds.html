@@ -34,6 +34,8 @@
   .compare > div { font-size: 14px; line-height: 20px; padding: var(--space-3) var(--space-4); border-radius: 10px; background: var(--color-surface); }
   .compare .lbl { font-size: 12px; font-weight: 650; letter-spacing: .6px; text-transform: uppercase; color: var(--color-text-secondary); margin-bottom: 4px; }
   .item-actions { display: flex; gap: var(--space-3); flex-wrap: wrap; align-items: flex-end; }
+  .suggest { flex-basis: 100%; display: flex; flex-direction: column; gap: var(--space-2); }
+  .suggest .lbl { font-size: 12px; font-weight: 650; letter-spacing: .6px; text-transform: uppercase; color: var(--color-text-secondary); }
   .pick { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: flex-end; }
   .pick input { min-width: 220px; }
   .pick select { min-width: 260px; }
@@ -68,7 +70,7 @@
 
     <div class="card">
       <h2>To review <span class="pill warn" id="review-count" hidden></span></h2>
-      <p class="intro">Not added yet. <b>Unknown company</b>: pick the right account, or add it without a link. <b>May already be in the portal</b>: the rep also logged a visit to this company on the same day. Choose "Same visit" to link them (later changes in their CRM then update that entry), or "Different visit" to add it too.</p>
+      <p class="intro">Not added yet. New companies inside the firm's territory are added automatically when their CRM sends the address; only doubtful ones land here. <b>Unknown company</b> (no address) or <b>Looks like a known company</b>: pick the right account, create it as a new company, or add the visit without a link. <b>Company outside their territory</b>: pick an account or add it without a link. <b>May already be in the portal</b>: the rep also logged a visit to this company on the same day. Choose "Same visit" to link them (later changes in their CRM then update that entry), or "Different visit" to add it too.</p>
       <div class="items" id="review-list"></div>
     </div>
 
@@ -118,6 +120,8 @@
   const fmtTime = (d) => d ? new Date(d).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
   const REASONS = {
     unknown_company: 'Unknown company',
+    possible_match: 'Looks like a known company',
+    outside_territory: 'Company outside their territory',
     possible_duplicate: 'May already be in the portal',
     month_closed: 'Month already finalized',
     future_date: 'Planned for later',
@@ -172,7 +176,25 @@
   function itemSummary(p) {
     const bits = [p.date && fmtDate(p.date), p.activity_type, p.rep_email || p.rep_name].filter(Boolean).map(esc);
     const text = [p.subject || p.topic, p.notes || p.description].filter(Boolean).join(' — ');
-    return `<div><div class="lbl">From their CRM</div><b>${esc(p.company || p.account_name || p.account || '(no company)')}</b>${p.contact_name ? ' · ' + esc(p.contact_name) : ''}<br>${bits.join(' · ')}${text ? `<br><span class="small">${esc(text.slice(0, 300))}</span>` : ''}</div>`;
+    const place = companyPlace(p);
+    return `<div><div class="lbl">From their CRM</div><b>${esc(p.company || p.account_name || p.account || '(no company)')}</b>${place ? ' · ' + esc(place) : ''}${p.contact_name ? ' · ' + esc(p.contact_name) : ''}<br>${bits.join(' · ')}${text ? `<br><span class="small">${esc(text.slice(0, 300))}</span>` : ''}</div>`;
+  }
+
+  // The company's address as their CRM sent it (company_city / company_state / company_zip).
+  function companyPlace(p) {
+    const city = p.company_city || p.city, state = p.company_state || p.state, zip = p.company_zip || p.zip;
+    return [city, [state, zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  }
+
+  function suggestionList(i) {
+    const s = i.suggestions || [];
+    if (!s.length) return '';
+    return `<div class="suggest"><div class="lbl">Looks like</div>${s.map(x => {
+      const where = [x.city, x.state].filter(Boolean).join(', ');
+      return x.same_firm
+        ? `<div><button type="button" class="button-primary" data-act="add-sugg" data-id="${i.id}" data-account="${esc(x.external_id)}">Same company: ${esc(x.name)}${where ? ' (' + esc(where) + ')' : ''}</button></div>`
+        : `<div class="small">${esc(x.name)}${where ? ' (' + esc(where) + ')' : ''}, under ${esc(x.firm || 'no rep firm')}</div>`;
+    }).join('')}</div>`;
   }
 
   function renderItems() {
@@ -184,8 +206,11 @@
       const p = i.payload || {};
       const rel = i.related;
       let actions = '';
-      if (i.reason === 'unknown_company') {
-        actions = `<div class="pick">
+      if (['unknown_company', 'possible_match', 'outside_territory'].includes(i.reason)) {
+        const canCreate = i.reason !== 'outside_territory' && (p.company_city || p.city) && (p.company_state || p.state);
+        actions = `${suggestionList(i)}
+          ${canCreate ? `<button type="button" class="button-secondary" data-act="create" data-id="${i.id}">New company: create it from this address</button>` : ''}
+          <div class="pick">
             <div class="field"><label for="q-${i.id}">Find the company</label><input id="q-${i.id}" type="search" data-search="${i.id}" data-firm="${i.firm_id}" value="${esc(p.company || p.account_name || '')}"></div>
             <div class="field"><label for="s-${i.id}">Account</label><select id="s-${i.id}"><option value="">Type to search…</option></select></div>
             <button type="button" class="button-primary" data-act="add-pick" data-id="${i.id}">Add with this company</button>
@@ -197,7 +222,7 @@
           <button type="button" class="button-secondary" data-act="add" data-id="${i.id}">Different visit: add it</button>
           <button type="button" class="link-btn" data-act="ignore" data-id="${i.id}">Ignore</button>`;
       } else {
-        actions = `<button type="button" class="button-secondary" data-act="add" data-id="${i.id}">Try again</button>
+        actions = `<button type="button" class="button-secondary" data-act="retry" data-id="${i.id}">Try again</button>
           <button type="button" class="link-btn" data-act="ignore" data-id="${i.id}">Ignore</button>`;
       }
       return `<div class="item">
@@ -277,6 +302,8 @@
       if (!account) { showError('Pick an account first, or use "Add without a company link".'); return; }
       action = 'add';
     }
+    if (action === 'add-sugg') { account = b.dataset.account; action = 'add'; }
+    if (action === 'create' && !confirm('Create this company under the firm? It goes to Dynamics with the usual duplicate checks.')) return;
     b.disabled = true;
     const { error } = await client.rpc('resolve_rep_feed_item', { p_id: id, p_action: action, p_account_external_id: account });
     if (error) { showError(error.message); b.disabled = false; return; }

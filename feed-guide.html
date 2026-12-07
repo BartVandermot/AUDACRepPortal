@@ -41,7 +41,8 @@
       <li><b>One API key for your firm</b>, made by AUDAC and sent to you separately. It can only add and update your own firm's AUDAC records. The only thing it can ever read is the list of leads AUDAC forwarded to your firm, and only when that is turned on for your key. Keep it in your CRM's secure settings, never in a URL. If it leaks, ask AUDAC to revoke it and you get a new one.</li>
       <li><b>Only send AUDAC records.</b> Filter in your CRM (for example a Brand field, an "AUDAC" tag or the subject). If you send a <code>brand</code> field, records whose brand isn't AUDAC are skipped.</li>
       <li><b>Your record id is the key.</b> Sending the same id again updates the record, it never creates a second one. Send <code>"deleted": true</code> with the id to remove it.</li>
-      <li><b>Nothing is guessed.</b> If we can't find the company among your firm's accounts, or your rep already logged the same visit in the portal, AUDAC reviews it first instead of adding a duplicate.</li>
+      <li><b>Send the company's address.</b> With the city, state and ZIP of the company visited, we find it even when it's spelled differently, and a company that's new to AUDAC is added automatically. It's then checked against AUDAC's CRM for duplicates.</li>
+      <li><b>Nothing is guessed.</b> If a company looks like one we already know but isn't clearly the same, lies outside your territory, or your rep already logged the same visit in the portal, AUDAC reviews it first instead of adding a duplicate.</li>
     </ul>
   </section>
 
@@ -51,7 +52,8 @@
 X-Api-Key: audac_…your key…
 Content-Type: application/json</pre>
     <p style="margin-top:12px;">Send one record, or up to 200 at once:</p>
-    <pre>{ "type": "activity", "id": "4876000000123456", "date": "2026-12-03", "company": "Acme AV Inc.", ... }
+    <pre>{ "type": "activity", "id": "4876000000123456", "date": "2026-12-03", "company": "Acme AV Inc.",
+  "company_city": "Minneapolis", "company_state": "MN", "company_zip": "55401", ... }
 
 { "activities": [ { ... }, { ... } ], "projects": [ { ... } ] }</pre>
     <p style="margin-top:12px;">To check your key without writing anything: <code>{ "type": "ping" }</code>. If your tool can't set headers, put the key in the body as <code>"api_key"</code>, or as an <code>Authorization: Bearer</code> header. Simple webhooks that post form fields (<code>type=activity&amp;id=…&amp;date=…</code>) work too.</p>
@@ -65,6 +67,8 @@ Content-Type: application/json</pre>
       <tr><td><code>id</code> <span class="req">required</span></td><td>The record id in your CRM.</td></tr>
       <tr><td><code>date</code> <span class="req">required</span></td><td>Day of the visit, <code>YYYY-MM-DD</code> (a full date-time also works).</td></tr>
       <tr><td><code>company</code> <span class="req">required</span></td><td>The company visited, as named in your CRM. We match it to your firm's accounts (case, punctuation and Inc/LLC don't matter).</td></tr>
+      <tr><td><code>company_city</code>, <code>company_state</code>, <code>company_zip</code> <span class="req">please send</span></td><td>Where the company is: its billing or main address in your CRM. State as a 2-letter code (MN) or in full (Minnesota). We use it to recognize the company, and to add it automatically when it's new to AUDAC and inside your territory. Without it, a new company waits for AUDAC.</td></tr>
+      <tr><td><code>company_street</code>, <code>company_phone</code>, <code>company_website</code></td><td>Optional. They help AUDAC spot duplicates when a new company is added.</td></tr>
       <tr><td><code>activity_type</code></td><td>One of: Brand Introduction, Demo, Online Demo, Follow Up, Lunch &amp; Learn, Dealer Training, Other. Your own names are mapped where we can ("Product demo" → Demo, "Webinar" → Online Demo); anything else becomes Other.</td></tr>
       <tr><td><code>contact_type</code></td><td>Dealer, Consultant or End User. If empty, we take it from the account type.</td></tr>
       <tr><td><code>contact_name</code>, <code>contact_email</code></td><td>The person you met; linked to the contact when we know them.</td></tr>
@@ -122,12 +126,13 @@ Content-Type: application/json</pre>
     <pre>{ "ok": true, "firm": "Your firm",
   "summary": { "created": 1, "review": 1 },
   "results": [
-    { "type": "activity", "id": "4876000000123456", "result": "created", "company_linked": true, "rep_linked": true },
+    { "type": "activity", "id": "4876000000123456", "result": "created", "company_linked": true, "company_created": false, "rep_linked": true },
     { "type": "activity", "id": "4876000000123999", "result": "review", "reason": "unknown_company" }
   ] }</pre>
     <ul>
       <li><code>created</code>, <code>updated</code>, <code>unchanged</code>, <code>deleted</code>: done.</li>
-      <li><code>review</code>: AUDAC checks it first (unknown company, or the visit may already be in the portal). Nothing for you to do.</li>
+      <li><code>company_created: true</code>: the company was new to AUDAC and has been added under your firm.</li>
+      <li><code>review</code>: AUDAC checks it first. Nothing for you to do. The <code>reason</code> says why: <code>unknown_company</code> (new company, no address sent), <code>possible_match</code> (looks like a company we know), <code>outside_territory</code>, <code>possible_duplicate</code> (the visit may already be in the portal) or <code>month_closed</code>.</li>
       <li><code>waiting</code>: dated in the future; added on that day.</li>
       <li><code>skipped</code>: not an AUDAC record, or nothing to delete.</li>
       <li><code>rejected</code>: see <code>message</code>, fix the data and send it again.</li>
@@ -143,7 +148,21 @@ rec = Map();
 rec.put("type", "activity");
 rec.put("id", eventId.toString());
 rec.put("date", ev.get("Start_DateTime").toString().subString(0, 10));
-if (ev.get("What_Id") != null) { rec.put("company", ev.get("What_Id").get("name")); }
+if (ev.get("What_Id") != null)
+{
+	rec.put("company", ev.get("What_Id").get("name"));
+	// When the meeting is related to an Account: send its address too.
+	if (ev.get("$se_module") == "Accounts")
+	{
+		acc = zoho.crm.getRecordById("Accounts", ev.get("What_Id").get("id"));
+		rec.put("company_street", acc.get("Billing_Street"));
+		rec.put("company_city", acc.get("Billing_City"));
+		rec.put("company_state", acc.get("Billing_State"));
+		rec.put("company_zip", acc.get("Billing_Code"));
+		rec.put("company_phone", acc.get("Phone"));
+		rec.put("company_website", acc.get("Website"));
+	}
+}
 if (ev.get("Who_Id") != null) { rec.put("contact_name", ev.get("Who_Id").get("name")); }
 rec.put("rep_email", ev.get("Owner").get("email"));
 rec.put("rep_name", ev.get("Owner").get("name"));
