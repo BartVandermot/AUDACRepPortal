@@ -41,7 +41,7 @@
       <li><b>One API key for your firm</b>, made by AUDAC and sent to you separately. It can only add and update your own firm's AUDAC records. The only thing it can ever read is the list of leads AUDAC forwarded to your firm, and only when that is turned on for your key. Keep it in your CRM's secure settings, never in a URL. If it leaks, ask AUDAC to revoke it and you get a new one.</li>
       <li><b>Only send AUDAC records.</b> Filter in your CRM (for example a Brand field, an "AUDAC" tag or the subject). If you send a <code>brand</code> field, records whose brand isn't AUDAC are skipped.</li>
       <li><b>Your record id is the key.</b> Sending the same id again updates the record, it never creates a second one. Send <code>"deleted": true</code> with the id to remove it.</li>
-      <li><b>Send the company's address.</b> With the city, state and ZIP of the company visited, we find it even when it's spelled differently, and a company that's new to AUDAC is added automatically. It's then checked against AUDAC's CRM for duplicates.</li>
+      <li><b>Send the company's address.</b> With the company's address, phone and website, we find it even when it's spelled differently, and we remember the match for the next visits. A company that's new to AUDAC is added automatically. It's then checked against AUDAC's CRM for duplicates.</li>
       <li><b>Nothing is guessed.</b> If a company looks like one we already know but isn't clearly the same, lies outside your territory, or your rep already logged the same visit in the portal, AUDAC reviews it first instead of adding a duplicate.</li>
     </ul>
   </section>
@@ -68,7 +68,7 @@ Content-Type: application/json</pre>
       <tr><td><code>date</code> <span class="req">required</span></td><td>Day of the visit, <code>YYYY-MM-DD</code> (a full date-time also works).</td></tr>
       <tr><td><code>company</code> <span class="req">required</span></td><td>The company visited, as named in your CRM. We match it to your firm's accounts (case, punctuation and Inc/LLC don't matter).</td></tr>
       <tr><td><code>company_city</code>, <code>company_state</code>, <code>company_zip</code> <span class="req">please send</span></td><td>Where the company is: its billing or main address in your CRM. State as a 2-letter code (MN) or in full (Minnesota). We use it to recognize the company, and to add it automatically when it's new to AUDAC and inside your territory. Without it, a new company waits for AUDAC.</td></tr>
-      <tr><td><code>company_street</code>, <code>company_phone</code>, <code>company_website</code></td><td>Optional. They help AUDAC spot duplicates when a new company is added.</td></tr>
+      <tr><td><code>company_street</code>, <code>company_phone</code>, <code>company_website</code></td><td>Optional, but they help a lot. With the street number, phone or website we recognize a company even when your CRM names it differently (a branch or nickname after the name), and we avoid adding a duplicate.</td></tr>
       <tr><td><code>activity_type</code></td><td>One of: Brand Introduction, Demo, Online Demo, Follow Up, Lunch &amp; Learn, Dealer Training, Other. Your own names are mapped where we can ("Product demo" → Demo, "Webinar" → Online Demo); anything else becomes Other.</td></tr>
       <tr><td><code>contact_type</code></td><td>Dealer, Consultant or End User. If empty, we take it from the account type.</td></tr>
       <tr><td><code>contact_name</code>, <code>contact_email</code></td><td>The person you met; linked to the contact when we know them.</td></tr>
