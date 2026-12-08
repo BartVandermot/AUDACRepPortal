@@ -364,8 +364,9 @@
 
   function dealItem(d) {
     const overdue = needsUpdate(d);
+    // The deal itself already shows the update; AUDAC's CRM follows within minutes.
     const pending = d.pending_status
-      ? `<span class="chip gold">${AudacShell.icon('check')}Update sent: ${esc(d.pending_status)}${d.pending_close_date ? ' · ' + esc(fmtDate(d.pending_close_date)) : ''}</span>` : '';
+      ? `<span class="chip gold">${AudacShell.icon('check')}Updating AUDAC's CRM: ${esc(d.pending_status === 'Open' ? 'moved' : d.pending_status.toLowerCase())}${d.pending_close_date ? ' · ' + esc(fmtDate(d.pending_close_date)) : ''}</span>` : '';
     const dateLine = d.status === 'Open'
       ? (d.expected_close_date ? `Expected close ${fmtDate(d.expected_close_date)}` : 'No expected close date')
       : `${d.status} ${d.actual_close_date ? fmtDate(d.actual_close_date) : ''}`;
@@ -411,7 +412,7 @@
     const yearAgo = new Date(today.getTime() - 365 * DAY).toISOString().slice(0, 10);
     const closed = rows.filter(d => d.status !== 'Open' && (d.actual_close_date || d.created_date || '') >= yearAgo);
     const openValue = rows.filter(d => d.status === 'Open').reduce((s, d) => s + Number(d.dealer_value_usd || 0), 0);
-    $('deals-sub').textContent = `${rows.filter(d => d.status === 'Open').length} open${openValue ? ` · ≈ ${fmtMoney(openValue)} at dealer price` : ''}. Won, lost or moved? Tap Update and AUDAC fixes the CRM.`;
+    $('deals-sub').textContent = `${rows.filter(d => d.status === 'Open').length} open${openValue ? ` · ≈ ${fmtMoney(openValue)} at dealer price` : ''}. Won, lost or moved? Tap Update: AUDAC's CRM follows within minutes.`;
     const group = (title, list) => list.length ? `<p class="group-title">${title}</p><ul class="list">${list.map(dealItem).join('')}</ul>` : '';
     $('deals-list').innerHTML = group('Past the close date: still on?', overdue) + group('Open', open) + group('Closed in the last 12 months', closed);
     return rows.length;
@@ -447,7 +448,10 @@
       btn.disabled = true; btn.textContent = 'Sending…';
       const { error } = await client.rpc('submit_deal_update', { p_crm_id: crmId, p_status: status, p_close_date: date, p_note: note });
       if (error) { msg.hidden = false; msg.textContent = 'Could not send the update: ' + error.message; btn.disabled = false; btn.textContent = 'Send update'; return; }
-      Object.assign(d, { pending_status: status, pending_close_date: date, pending_at: new Date().toISOString() });
+      // Same as the database did (deal_update_portal_copy): the deal shows the change at once.
+      Object.assign(d, { pending_status: status, pending_close_date: date, pending_at: new Date().toISOString() },
+        status === 'Open' ? { expected_close_date: date }
+          : { status, stage: status, actual_close_date: date || todayIso });
       renderAll();
     });
     statusSel.focus();

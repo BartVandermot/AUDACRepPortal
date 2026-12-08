@@ -248,23 +248,37 @@ async function fillRepFirms(svc: any, firmById: Map<string, { name: string; acco
   return { open_deals: ids.length, empty, filled, failed, no_firm_account: noAccount, errors: errors.slice(0, 10) };
 }
 
-// { "apply_deal_update": "<deal_status_updates.id>" } (Bart, 2026-12-03): a
-// manager approves a won / lost / moved deal a rep reported on My territory.
-// Won or Lost closes the opportunity with the rep's date; Still open with a
-// date moves the estimated close date. The rep's note (free text) is not
-// applied. Then the update is marked processed, and the portal's copy of the
-// deal is updated right away (2026-12-04) so reps don't see it open until the
-// next nightly sync; that sync overwrites it with Dynamics' own values.
+// A won / lost / moved deal a rep reported (Update button on My territory, or
+// their CRM through the feed). Since 2026-12-08 (0096) the scheduler applies
+// these by itself; { "apply_deal_update": "<id>" } is a manager's retry of
+// one that failed. Won or Lost closes the opportunity with the rep's date;
+// Still open with a date moves the estimated close date. The rep's note (free
+// text) is not applied; it shows in the log on the admin page. The portal's
+// copy of the deal changed when the rep sent it; the nightly sync then brings
+// Dynamics' own values.
 // deno-lint-ignore no-explicit-any
 async function applyDealUpdate(svc: any, updateId: string, userId: string | null) {
   const { data: u, error } = await svc.from("deal_status_updates").select("*").eq("id", updateId).maybeSingle();
   if (error) throw error;
   if (!u) return { error: "Update not found" };
   if (u.handled_at) return { error: "This update was already processed" };
+  // deno-lint-ignore no-explicit-any
+  const mark = async (patch: any) => {
+    const { error: e } = await svc.from("deal_status_updates").update(patch).eq("id", updateId);
+    if (e) throw e;
+  };
+  const fail = async (msg: string) => {
+    await mark({ apply_status: "failed", apply_error: msg.slice(0, 500), apply_attempts: (u.apply_attempts || 0) + 1 });
+    return { error: msg };
+  };
 
   const g = await dv("GET", `opportunities(${u.crm_id})?$select=statecode,name`);
-  if (!g.ok) return { error: `Reading the deal failed: ${g.error}` };
-  if (g.data?.statecode !== 0) return { error: "This deal is already closed in Dynamics. Mark the update as processed." };
+  if (!g.ok) return await fail(`Reading the deal failed: ${g.error}`);
+  if (g.data?.statecode !== 0) {
+    // Closed in Dynamics already (by someone, or by an earlier update): nothing to do.
+    await mark({ apply_status: "skipped", apply_error: "Already closed in Dynamics", handled_at: new Date().toISOString(), handled_by: userId });
+    return { ok: true, deal: g.data?.name || u.project_name, result: "already closed in Dynamics, left alone" };
+  }
 
   const who = u.submitted_by_email || "the rep";
   let result: string;
@@ -280,7 +294,7 @@ async function applyDealUpdate(svc: any, updateId: string, userId: string | null
     if (u.proposed_close_date) close.actualend = u.proposed_close_date;
     if (u.note) close.description = String(u.note).slice(0, 2000);
     const r = await dv("POST", action, { OpportunityClose: close, Status: u.proposed_status === "Won" ? STATUS_WON : STATUS_LOST });
-    if (!r.ok) return { error: `Closing the deal failed: ${r.error}` };
+    if (!r.ok) return await fail(`Closing the deal failed: ${r.error}`);
     result = u.proposed_status === "Won" ? "closed as won" : "closed as lost";
     portal = {
       status: u.proposed_status,
@@ -289,16 +303,15 @@ async function applyDealUpdate(svc: any, updateId: string, userId: string | null
     };
   } else if (u.proposed_close_date) {
     const r = await dv("PATCH", `opportunities(${u.crm_id})`, { estimatedclosedate: u.proposed_close_date }, { "If-Match": "*" });
-    if (!r.ok) return { error: `Updating the date failed: ${r.error}` };
+    if (!r.ok) return await fail(`Updating the date failed: ${r.error}`);
     result = `expected close date set to ${u.proposed_close_date}`;
     portal = { expected_close_date: u.proposed_close_date };
   } else {
     result = "nothing to change in Dynamics";
   }
 
-  const { error: e2 } = await svc.from("deal_status_updates")
-    .update({ handled_at: new Date().toISOString(), handled_by: userId }).eq("id", updateId);
-  if (e2) throw e2;
+  const now = new Date().toISOString();
+  await mark({ handled_at: now, handled_by: userId, apply_status: "applied", apply_error: null, applied_at: now });
   // Dynamics is already changed; a failure here only means the portal shows
   // the old state until the nightly sync, so it doesn't fail the request.
   if (portal) {
@@ -337,7 +350,7 @@ Deno.serve(async (req) => {
     // deno-lint-ignore no-explicit-any
     const input: any = await req.json().catch(() => ({}));
     if (input?.fill_rep_firms === true) return json(await fillRepFirms(svc, firmById));
-    // A manager's own approval only, never the scheduler.
+    // A manager retrying one deal update that failed (the scheduler does the rest).
     if (typeof input?.apply_deal_update === "string") {
       if (!userId) return json({ error: "Managers only" }, 403);
       return json(await applyDealUpdate(svc, input.apply_deal_update, userId));
@@ -360,6 +373,23 @@ Deno.serve(async (req) => {
         const msg = String((e as Error).message || e).slice(0, 500);
         await setRow(svc, p.id, { crm_push_status: "failed", crm_push_error: msg, crm_push_attempts: (p.crm_push_attempts || 0) + 1 });
         results.push({ project: p.project_name, result: "failed", error: msg });
+      }
+    }
+
+    // Deal updates from reps, oldest first (two updates on one deal stay in order).
+    const { data: updates, error: uErr } = await svc.from("deal_status_updates")
+      .select("id, project_name, apply_attempts")
+      .is("handled_at", null).in("apply_status", ["waiting", "failed"]).lt("apply_attempts", MAX_ATTEMPTS)
+      .order("created_at").limit(BATCH);
+    if (uErr) throw uErr;
+    for (const u of updates || []) {
+      try {
+        const r = await applyDealUpdate(svc, u.id, null);
+        results.push({ deal_update: u.project_name, ...r });
+      } catch (e) {
+        const msg = String((e as Error).message || e).slice(0, 500);
+        await svc.from("deal_status_updates").update({ apply_status: "failed", apply_error: msg, apply_attempts: (u.apply_attempts || 0) + 1 }).eq("id", u.id);
+        results.push({ deal_update: u.project_name, error: msg });
       }
     }
     return json({ processed: results.length, results });

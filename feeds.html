@@ -84,7 +84,8 @@
       <h2>API keys</h2>
       <p class="intro">Make one key per firm and CRM. The key is shown once: send it to the firm's CRM admin in a separate message, not in the same mail as the guide. Revoke it when they change CRM or the firm stops.</p>
       <p class="intro"><b>Leads</b>: a key can also fetch the leads AUDAC forwards to its firm (name, e-mail, phone: the same list their reps see on Home) and report back what they did with them. Only turn it on when the firm wants it.</p>
-      <div class="table-scroll"><table class="detail"><thead><tr><th>Firm</th><th>Name</th><th>Key</th><th>Made</th><th>Last used</th><th>Leads</th><th>Status</th><th></th></tr></thead><tbody id="keys-body"></tbody></table></div>
+      <p class="intro"><b>Deals</b>: a key can also fetch the firm's AUDAC deals (as their reps see them under "Your deals" on My territory) and report a deal won, lost or moved. That goes to Dynamics by itself, the same as the Update button. Their CRM can then send <code>audac_deal_id</code> on a project, so their opportunity and ours are one record.</p>
+      <div class="table-scroll"><table class="detail"><thead><tr><th>Firm</th><th>Name</th><th>Key</th><th>Made</th><th>Last used</th><th>Leads</th><th>Deals</th><th>Status</th><th></th></tr></thead><tbody id="keys-body"></tbody></table></div>
       <div class="row" style="margin-top:16px;">
         <div class="field"><label for="key-firm">Firm</label><select id="key-firm"></select></div>
         <div class="field"><label for="key-label">Name</label><input id="key-label" type="text" value="Zoho CRM" maxlength="80"></div>
@@ -127,7 +128,7 @@
     future_date: 'Planned for later',
   };
   const RESULT_LABELS = { created: 'added', updated: 'updated', unchanged: 'unchanged', deleted: 'deleted', review: 'to review',
-    waiting: 'waiting', ignored: 'ignored', skipped: 'skipped', rejected: 'rejected', leads_read: 'leads fetched', days: 'days back' };
+    waiting: 'waiting', ignored: 'ignored', skipped: 'skipped', rejected: 'rejected', leads_read: 'leads fetched', deals_read: 'deals fetched', days: 'days back' };
   let data = { keys: [], items: [], calls: [] };
   let firms = [];
 
@@ -168,9 +169,10 @@
       <td><code>${esc(k.key_prefix)}…</code></td><td>${fmtDate(k.created_at)}</td>
       <td>${k.last_used_at ? fmtTime(k.last_used_at) : '<span class="small">never</span>'}</td>
       <td>${(k.scopes || []).includes('leads') ? '<span class="pill ok">On</span>' : '<span class="pill off">Off</span>'}${k.revoked_at ? '' : ` <button type="button" class="link-btn" data-leads="${k.id}" data-on="${(k.scopes || []).includes('leads') ? '0' : '1'}">${(k.scopes || []).includes('leads') ? 'Turn off' : 'Turn on'}</button>`}</td>
+      <td>${(k.scopes || []).includes('deals') ? '<span class="pill ok">On</span>' : '<span class="pill off">Off</span>'}${k.revoked_at ? '' : ` <button type="button" class="link-btn" data-deals="${k.id}" data-on="${(k.scopes || []).includes('deals') ? '0' : '1'}">${(k.scopes || []).includes('deals') ? 'Turn off' : 'Turn on'}</button>`}</td>
       <td>${k.revoked_at ? `<span class="pill off">Revoked ${fmtDate(k.revoked_at)}</span>` : '<span class="pill ok">Active</span>'}</td>
       <td>${k.revoked_at ? '' : `<button type="button" class="link-btn" data-revoke="${k.id}">Revoke</button>`}</td></tr>`).join('')
-      : '<tr><td colspan="8" class="empty">No keys yet.</td></tr>';
+      : '<tr><td colspan="9" class="empty">No keys yet.</td></tr>';
   }
 
   function itemSummary(p) {
@@ -279,6 +281,17 @@
       lt.disabled = true;
       const { error } = await client.rpc('set_rep_api_key_leads', { p_id: lt.dataset.leads, p_on: on });
       if (error) { showError(error.message); lt.disabled = false; return; }
+      await load();
+      return;
+    }
+    const dt = e.target.closest('[data-deals]');
+    if (dt) {
+      const k = data.keys.find(x => x.id === dt.dataset.deals);
+      const on = dt.dataset.on === '1';
+      if (on && !confirm(`Let ${k?.firm}'s CRM fetch their AUDAC deals and mark them won, lost or moved? Those updates go to Dynamics by themselves.`)) return;
+      dt.disabled = true;
+      const { error } = await client.rpc('set_rep_api_key_deals', { p_id: dt.dataset.deals, p_on: on });
+      if (error) { showError(error.message); dt.disabled = false; return; }
       await load();
       return;
     }

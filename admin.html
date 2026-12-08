@@ -307,7 +307,7 @@
     <div class="admin-pointer">A contact a sync couldn't resolve to a rep firm is flagged "Blocking pipeline sync" on the <a href="/crm">Accounts &amp; Contacts</a> page — fix it there by assigning that contact a rep firm.</div>
 
     <div class="dd-sub-title" style="margin-top:22px;">Deal updates from reps</div>
-    <div class="upload-hint">Reps report a won, lost or moved deal on their My territory page. <b>Apply to Dynamics</b> closes the deal as won or lost, or moves its expected close date, and marks the update as processed. A rep's note (e.g. "add this dealer") is not applied: do that in Dynamics yourself. The portal shows the change right away.</div>
+    <div class="upload-hint">Reps report a won, lost or moved deal on My territory, or their CRM sends it through the feed. The portal shows it right away and Dynamics follows by itself within about 5 minutes (closed as won or lost, or a new expected close date). A rep's note (e.g. "add this dealer") is not applied: notes are in bold below, do those in Dynamics yourself. A failed one can be tried again here.</div>
     <div id="deal-updates"></div>
 
     <div class="dd-sub-title" style="margin-top:22px;" id="lead-followups-title">Lead follow-ups from reps</div>
@@ -1675,38 +1675,45 @@
   });
 
   // ---------- Deal updates sent by reps (My territory) ----------
+  // Deal updates from reps go to Dynamics by themselves (project-writeback,
+  // every 5 minutes, migration 0096). This is the log: failures first (with a
+  // retry), then the last 30 days. Notes are not applied: read them here.
   async function loadDealUpdates() {
     const box = document.getElementById('deal-updates');
-    const { data, error } = await client.from('deal_status_updates').select('*').is('handled_at', null).order('created_at');
+    const since = new Date(Date.now() - 30 * 864e5).toISOString();
+    const { data, error } = await client.from('deal_status_updates').select('*')
+      .or(`handled_at.is.null,created_at.gte.${since}`).order('created_at', { ascending: false }).limit(200);
     if (error) { box.innerHTML = `<div class="empty-note">Could not load deal updates: ${escapeHtml(error.message)}</div>`; return; }
-    const rows = data || [];
-    if (!rows.length) { box.innerHTML = '<div class="empty-note">No open deal updates from reps.</div>'; return; }
+    const order = { failed: 0, waiting: 1, applied: 2, skipped: 2 };
+    const rows = (data || []).sort((a, b) => (order[a.apply_status] ?? 3) - (order[b.apply_status] ?? 3));
+    if (!rows.length) { box.innerHTML = '<div class="empty-note">No deal updates from reps in the last 30 days.</div>'; return; }
     const firmName = (id) => firmsCache.find(f => f.id === id)?.name || '';
+    const state = (u) => u.apply_status === 'applied' ? `<span class="status-badge won">In Dynamics</span>${u.applied_at ? ` <span class="small-muted">${new Date(u.applied_at).toLocaleDateString()}</span>` : ''}`
+      : u.apply_status === 'skipped' ? `<span class="status-badge">Left alone</span> <span class="small-muted">${escapeHtml(u.apply_error || '')}</span>`
+      : u.apply_status === 'failed' ? `<span class="status-badge lost">Failed</span> <span class="small-muted">${escapeHtml((u.apply_error || '').slice(0, 160))}${u.apply_attempts >= 5 ? ' · stopped retrying' : ''}</span>`
+      : u.handled_at ? '<span class="status-badge">Processed by hand</span>' : '<span class="status-badge open">Updating…</span>';
     box.innerHTML = `<div style="overflow-x:auto;"><table class="detail"><thead><tr>
-        <th>Sent</th><th>Firm</th><th>Deal</th><th>Update</th><th>Note</th><th>From</th><th></th>
+        <th>Sent</th><th>Firm</th><th>Deal</th><th>Update</th><th>Note</th><th>From</th><th>Dynamics</th><th></th>
       </tr></thead><tbody>${rows.map(u => `<tr>
         <td>${new Date(u.created_at).toLocaleDateString()}</td>
         <td>${escapeHtml(firmName(u.rep_firm_id))}</td>
         <td>${escapeHtml(u.project_name || u.crm_id)}</td>
-        <td><span class="status-badge ${u.proposed_status === 'Won' ? 'won' : u.proposed_status === 'Lost' ? 'lost' : 'open'}">${escapeHtml(u.proposed_status === 'Open' ? 'Still open' : u.proposed_status)}</span>${u.proposed_close_date ? ` ${escapeHtml(u.proposed_close_date)}` : ''}</td>
-        <td>${escapeHtml(u.note || '')}</td>
-        <td>${escapeHtml(u.submitted_by_email || '')}</td>
-        <td style="white-space:nowrap;"><button type="button" class="link-btn" data-apply-update="${u.id}" title="${escapeHtml(u.proposed_status === 'Open' ? 'Sets the expected close date in Dynamics' : `Closes the deal as ${u.proposed_status.toLowerCase()} in Dynamics`)}${u.note ? ' — the note is not applied' : ''}">Apply to Dynamics</button><br><button type="button" class="link-btn" data-handle-update="${u.id}">Mark processed</button></td>
+        <td><span class="status-badge ${u.proposed_status === 'Won' ? 'won' : u.proposed_status === 'Lost' ? 'lost' : 'open'}">${escapeHtml(u.proposed_status === 'Open' ? 'Moved' : u.proposed_status)}</span>${u.proposed_close_date ? ` ${escapeHtml(u.proposed_close_date)}` : ''}</td>
+        <td>${u.note ? `<b>${escapeHtml(u.note)}</b>` : ''}</td>
+        <td>${escapeHtml(u.submitted_by_email || '')}${u.source ? ` <span class="small-muted">(${escapeHtml(u.source)})</span>` : ''}</td>
+        <td>${state(u)}</td>
+        <td style="white-space:nowrap;">${!u.handled_at && u.apply_status === 'failed' ? `<button type="button" class="link-btn" data-apply-update="${u.id}">Try again</button><br><button type="button" class="link-btn" data-handle-update="${u.id}">Mark processed</button>` : ''}</td>
       </tr>`).join('')}</tbody></table></div>`;
     box.querySelectorAll('[data-apply-update]').forEach(btn => btn.addEventListener('click', async () => {
-      const u = rows.find(r => r.id === btn.dataset.applyUpdate);
-      const what = u.proposed_status === 'Open'
-        ? (u.proposed_close_date ? `set the expected close date to ${u.proposed_close_date}` : 'change nothing (no new date)')
-        : `close it as ${u.proposed_status.toUpperCase()}${u.proposed_close_date ? ' on ' + u.proposed_close_date : ''}`;
-      if (!confirm(`“${u.project_name || u.crm_id}”\n\nThis will ${what} in Dynamics.${u.note ? `\n\nThe note is NOT applied, do that yourself:\n“${u.note}”` : ''}`)) return;
       btn.disabled = true;
       btn.textContent = 'Sending…';
-      const { data, error: e2 } = await client.functions.invoke('project-writeback', { body: { apply_deal_update: u.id } });
+      const { data, error: e2 } = await client.functions.invoke('project-writeback', { body: { apply_deal_update: btn.dataset.applyUpdate } });
       const msg = e2 ? e2.message : (data?.error || data?.skipped);
-      if (msg) { alert('Not applied: ' + msg); btn.disabled = false; btn.textContent = 'Apply to Dynamics'; return; }
+      if (msg) alert('Not applied: ' + msg);
       loadDealUpdates();
     }));
     box.querySelectorAll('[data-handle-update]').forEach(btn => btn.addEventListener('click', async () => {
+      if (!confirm('Mark this update as processed? Do this when you changed the deal in Dynamics yourself.')) return;
       btn.disabled = true;
       const { error: e2 } = await client.from('deal_status_updates').update({ handled_at: new Date().toISOString(), handled_by: currentUser.id }).eq('id', btn.dataset.handleUpdate);
       if (e2) { alert('Could not update: ' + e2.message); btn.disabled = false; return; }

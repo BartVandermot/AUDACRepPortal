@@ -95,8 +95,33 @@ Content-Type: application/json</pre>
       <tr><td><code>amount</code></td><td>AUDAC value in USD.</td></tr>
       <tr><td><code>close_date</code></td><td>Expected close date, <code>YYYY-MM-DD</code>.</td></tr>
       <tr><td><code>sales_person</code>, <code>products</code>, <code>notes</code>, <code>created_date</code></td><td>Optional.</td></tr>
+      <tr><td><code>audac_deal_id</code></td><td>Only with <b>deals</b> turned on: the AUDAC <code>deal_id</code> of this project (see below). Your opportunity and ours are then one record: it is not listed twice on My territory and your dealer is filled in on our side.</td></tr>
       <tr><td><code>deleted</code></td><td><code>true</code> when the deal was deleted or is no longer an AUDAC deal.</td></tr>
     </tbody></table></div>
+    <p style="margin-top:12px;">The answer for a project says <code>registration</code>: <code>registered</code> (linked to an AUDAC deal, its id in <code>audac_deal_id</code>), <code>possible_match</code> (AUDAC checks it) or <code>not_registered</code>.</p>
+  </section>
+
+  <section>
+    <h2>Your AUDAC deals, and won, lost or moved</h2>
+    <p>Only when AUDAC turned on <b>deals</b> for your key. These are the projects registered with AVL and the opportunities AUDAC keeps for your territory: the list your reps see under "Your deals" on My territory.</p>
+    <h3>Fetch your deals</h3>
+    <pre>{ "type": "get_deals", "days": 90 }</pre>
+    <p style="margin-top:12px;">Returns every open deal, plus the ones closed in the last <code>days</code> (1–730, default 90). Run it once a day and create or update an opportunity in your CRM per <code>deal_id</code>; store that id on it. At most 60 fetches per hour.</p>
+    <pre>{ "ok": true, "days": 90, "deals": [
+  { "deal_id": "fe81f6dd-…", "name": "Lincoln High School", "type": "Project registration",
+    "dealer": "Example AV", "location": "Omaha, NE", "state": "NE",
+    "status": "Open", "stage": "Open", "registered_date": "2026-05-12",
+    "expected_close_date": "2026-12-31", "actual_close_date": null,
+    "dealer_value_usd": 17483.00, "dealer_value_complete": true,
+    "products": [ { "sku": "CENTO206", "name": "…", "qty": 12 } ],
+    "area": "Eastern Nebraska", "rep": { "name": "…", "email": "rep@yourfirm.com" },
+    "area_reps": [ { "name": "…", "email": "…" } ],
+    "pending_update": null, "synced_at": "2026-12-08T06:00:00Z" } ] }</pre>
+    <p style="margin-top:12px;"><code>dealer_value_usd</code> is the value at dealer price; <code>dealer_value_complete: false</code> means a product had no price, so the value is too low. <code>rep</code> is the rep the deal is handed to on the portal; otherwise <code>area_reps</code>, the reps of its area. <code>location</code> is one text as AUDAC has it; <code>state</code> is the US state found in it, if any. <code>pending_update</code> is an update you sent that is still on its way to AUDAC's CRM (<code>state</code>: <code>updating</code> or <code>failed</code>).</p>
+    <h3>Won, lost or moved</h3>
+    <pre>{ "type": "deal_update", "deal_id": "fe81f6dd-…", "status": "Lost",
+  "close_date": "2026-07-30", "note": "Went with another brand", "rep_email": "rep@yourfirm.com" }</pre>
+    <p style="margin-top:12px;">The same as the Update button on My territory: the portal changes right away and AUDAC's CRM follows within minutes. <code>status</code> is <code>won</code>, <code>lost</code> or <code>open</code> (moved); a stage name works too ("Closed Won", "Closed Lost", "Cancelled"). <code>close_date</code> (<code>YYYY-MM-DD</code>) is the date it was won or lost (default: today), or for a moved deal the new expected close date, which is then required. The <code>note</code> is read by AUDAC, not applied: put a dealer change or anything else there. Sending the same thing again answers <code>unchanged</code>; a deal AUDAC already closed the other way is <code>rejected</code>. Several at once: <code>{ "deal_updates": [ … ] }</code>.</p>
   </section>
 
   <section>
