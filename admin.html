@@ -1961,8 +1961,9 @@
       return;
     }
     tbody.innerHTML = rows.map(r => {
-      const status = r.status || 'Open';
-      const badgeClass = status === 'Won' ? 'won' : status === 'Lost' ? 'lost' : 'open';
+      // Canceled syncs as Lost + stage Canceled; it isn't a lost deal (0100).
+      const status = r.status === 'Lost' && r.stage === 'Canceled' ? 'Canceled' : (r.status || 'Open');
+      const badgeClass = status === 'Won' ? 'won' : status === 'Lost' ? 'lost' : status === 'Canceled' ? '' : 'open';
       const firmName = (firmsCache.find(f => f.id === r.rep_firm_id) || {}).name || '';
       const fmtMoney = (v) => v == null ? '' : Number(v).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
       const fmtEur = (v) => v == null ? '' : '€' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 });

@@ -186,6 +186,52 @@ async function fetchOnePage(url: string, token: string): Promise<{ rows: any[]; 
   return { rows: body.value || [], nextLink: body["@odata.nextLink"] || null, status: 200 };
 }
 
+// Follow Dynamics merges (0101). A merged record turns inactive in Dataverse with
+// merged = true and masterid pointing at the record it was merged into; the
+// deactivation sweep then marks it inactive here. For up to 50 inactive records
+// not checked yet, ask Dataverse whether they were merged and, if so, re-point
+// the portal's activities, deals, leads etc. to the master (apply_crm_merge).
+// Never throws: a failure here must not fail the sync run.
+async function followMerges(svc: any, token: string, kind: "account" | "contact"): Promise<Record<string, any>> {
+  const table = kind === "account" ? "crm_accounts" : "crm_contacts";
+  const entity = kind === "account" ? "accounts" : "contacts";
+  const idField = kind === "account" ? "accountid" : "contactid";
+  const out = { checked: 0, relinked: 0, masterMissing: 0, error: null as string | null };
+  try {
+    const { data: pending, error } = await svc.from(table)
+      .select("external_id")
+      .eq("is_active", false)
+      .neq("source", "manual")
+      .is("merge_checked_at", null)
+      .limit(50);
+    if (error) throw new Error(error.message);
+    const ids = (pending || []).map((r: any) => r.external_id)
+      .filter((id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id || ""));
+    if (!ids.length) return out;
+
+    const filter = ids.map((id: string) => `${idField} eq ${id}`).join(" or ");
+    const url = `${DATAVERSE_ORG_URL}/api/data/v9.2/${entity}?$select=${idField},merged,_masterid_value&$filter=${encodeURIComponent(filter)}`;
+    const page = await fetchOnePage(url, token);
+    if (page.status !== 200) throw new Error(`Dataverse ${entity} merge lookup failed: ${page.status} ${page.bodyText}`);
+    const byId = new Map(page.rows.map((r: any) => [String(r[idField]).toLowerCase(), r]));
+
+    for (const id of ids) {
+      const r: any = byId.get(id.toLowerCase());
+      // Not returned = deleted in Dynamics: nothing to follow, just mark it checked.
+      const master = r && r.merged && r._masterid_value ? String(r._masterid_value) : null;
+      const { data: result, error: rpcErr } = await svc.rpc("apply_crm_merge", { p_kind: kind, p_old: id, p_master: master });
+      if (rpcErr) throw new Error(`apply_crm_merge ${id}: ${rpcErr.message}`);
+      out.checked++;
+      if (result === "relinked") out.relinked++;
+      if (result === "master_missing") out.masterMissing++;
+    }
+  } catch (e) {
+    out.error = e instanceof Error ? e.message : String(e);
+    console.error(`followMerges(${kind})`, out.error);
+  }
+  return out;
+}
+
 // Only the first page of a fresh sync (no cursor yet) carries a $filter, since a
 // nextLink already has whatever filter was used baked into it. Tries each URL in
 // order (most restrictive first) and uses the first one Dataverse accepts -- e.g.
@@ -511,6 +557,7 @@ async function runPage(svc: any, phase: Phase, cursor: string | null, syncStarte
       // Dataverse's active set, i.e. deactivated since the last sync. Manual
       // (non-Dataverse) rows are never touched by this.
       let deactivated = 0;
+      let merges: Record<string, any> | null = null;
       if (!nextLink && syncStartedAt) {
         const { data: staleRows, error: sweepErr } = await svc.from("crm_accounts")
           .update({ is_active: false })
@@ -520,6 +567,7 @@ async function runPage(svc: any, phase: Phase, cursor: string | null, syncStarte
           .select("external_id");
         if (sweepErr) throw new Error(`crm_accounts deactivation sweep failed: ${sweepErr.message}`);
         deactivated = staleRows?.length || 0;
+        merges = await followMerges(svc, token, "account");
       }
 
       return ({
@@ -528,6 +576,7 @@ async function runPage(svc: any, phase: Phase, cursor: string | null, syncStarte
         nextCursor: nextLink,
         processed: upserts.length,
         deactivated,
+        merges,
         matched: matchedByParent + matchedByState,
         matchedByParent,
         matchedByState,
@@ -596,6 +645,7 @@ async function runPage(svc: any, phase: Phase, cursor: string | null, syncStarte
 
       // Same deactivation sweep as accounts, see there for the reasoning.
       let deactivated = 0;
+      let merges: Record<string, any> | null = null;
       if (!nextLink && syncStartedAt) {
         const { data: staleRows, error: sweepErr } = await svc.from("crm_contacts")
           .update({ is_active: false })
@@ -605,6 +655,7 @@ async function runPage(svc: any, phase: Phase, cursor: string | null, syncStarte
           .select("external_id");
         if (sweepErr) throw new Error(`crm_contacts deactivation sweep failed: ${sweepErr.message}`);
         deactivated = staleRows?.length || 0;
+        merges = await followMerges(svc, token, "contact");
       }
 
       return ({
@@ -613,6 +664,7 @@ async function runPage(svc: any, phase: Phase, cursor: string | null, syncStarte
         nextCursor: nextLink,
         processed: upserts.length,
         deactivated,
+        merges,
         matchedToFirm,
         preservedOverrides,
         filterLevel,
@@ -1137,6 +1189,13 @@ function mergeSummary(summary: Record<string, any>, phase: Phase, result: Record
   }
   if (result.filterLevel) cur.filterLevel = result.filterLevel;
   if (result.sweepError) cur.sweepError = result.sweepError;
+  // Merges followed on the phase's last page (0101).
+  if (result.merges) {
+    cur.mergesChecked = (cur.mergesChecked || 0) + (result.merges.checked || 0);
+    cur.mergesRelinked = (cur.mergesRelinked || 0) + (result.merges.relinked || 0);
+    cur.mergesMasterMissing = (cur.mergesMasterMissing || 0) + (result.merges.masterMissing || 0);
+    if (result.merges.error) cur.mergeError = result.merges.error;
+  }
   summary[phase] = cur;
   return summary;
 }

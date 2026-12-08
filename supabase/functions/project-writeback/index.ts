@@ -301,7 +301,8 @@ async function applyDealUpdate(svc: any, updateId: string, userId: string | null
     result = u.proposed_status === "Won" ? "closed as won" : dup ? "closed as duplicate (canceled)" : "closed as lost";
     portal = {
       status: u.proposed_status,
-      stage: u.proposed_status,
+      // A duplicate syncs back as Lost + stage Canceled: show it so right away (0100).
+      stage: dup ? "Canceled" : u.proposed_status,
       actual_close_date: u.proposed_close_date || new Date().toISOString().slice(0, 10),
     };
   } else {

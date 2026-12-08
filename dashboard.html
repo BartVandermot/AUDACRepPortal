@@ -1180,8 +1180,10 @@
     return summary + `<table class="detail"><thead><tr>
       <th>Dealer</th><th>Project</th><th>Status</th><th>Stage</th><th title="AVL purchase value (PVS Portal)">Value (€, AVL)</th><th title="BOM x AVL U.S. dealer price list">≈ Dealer $</th><th>Expected Close</th><th>Actual Close</th><th>Linked Activity</th>
     </tr></thead><tbody>${rows.map(r => {
-      const status = r.status || 'Open';
-      const badgeClass = status === 'Won' ? 'rag-green' : status === 'Lost' ? 'rag-red' : 'rag-amber';
+      // Canceled (a duplicate, a test, a project that fell away) syncs as
+      // Lost + stage Canceled; it isn't a lost deal (0100).
+      const status = r.status === 'Lost' && r.stage === 'Canceled' ? 'Canceled' : (r.status || 'Open');
+      const badgeClass = status === 'Won' ? 'rag-green' : status === 'Lost' ? 'rag-red' : status === 'Canceled' ? '' : 'rag-amber';
       const shownValue = status === 'Won' && r.actual_value_usd != null ? r.actual_value_usd : r.value_usd;
       return `
       <tr data-pipeline-id="${r.id}"><td>${escapeHtml(r.account_name)}</td><td>${escapeHtml(r.project_name || '')}</td>
@@ -1196,9 +1198,9 @@
   }
 
   function renderPipelineSummary(rows) {
-    const buckets = { Open: { count: 0, value: 0 }, Won: { count: 0, value: 0 }, Lost: { count: 0, value: 0 } };
+    const buckets = { Open: { count: 0, value: 0 }, Won: { count: 0, value: 0 }, Lost: { count: 0, value: 0 }, Canceled: { count: 0, value: 0 } };
     rows.forEach(r => {
-      const status = r.status || 'Open';
+      const status = r.status === 'Lost' && r.stage === 'Canceled' ? 'Canceled' : (r.status || 'Open');
       const bucket = buckets[status] || buckets.Open;
       bucket.count += 1;
       bucket.value += Number((status === 'Won' && r.actual_value_usd != null ? r.actual_value_usd : r.value_usd) || 0);
@@ -1206,7 +1208,7 @@
     return `<div class="upload-hint" style="margin-top:0;">
       ${buckets.Open.count} open (${fmtEur(buckets.Open.value)}), ` +
       `${buckets.Won.count} won (${fmtEur(buckets.Won.value)}), ` +
-      `${buckets.Lost.count} lost (${fmtEur(buckets.Lost.value)})</div>`;
+      `${buckets.Lost.count} lost (${fmtEur(buckets.Lost.value)})${buckets.Canceled.count ? `, ${buckets.Canceled.count} canceled` : ''}</div>`;
   }
 
   // Sets each row's <select> to its current related_activity_entry_id AFTER the
