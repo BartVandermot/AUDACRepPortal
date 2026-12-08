@@ -310,6 +310,10 @@
     <div class="upload-hint">Reps report a won, lost or moved deal on My territory, or their CRM sends it through the feed. The portal shows it right away and Dynamics follows by itself within about 5 minutes (closed as won or lost, or a new expected close date). A rep's note (e.g. "add this dealer") is not applied: notes are in bold below, do those in Dynamics yourself. A failed one can be tried again here.</div>
     <div id="deal-updates"></div>
 
+    <div class="dd-sub-title" style="margin-top:22px;">Deals to fix in Dynamics</div>
+    <div class="upload-hint">Open deals that no rep can see properly: without a location the portal can't place them in a territory or area, and an opportunity typed in Dynamics without an involved installer has no dealer (AVL registrations often name none; those are not listed). Below that: deals in the same firm with (nearly) the same name, created within 45 days of each other, which may be the same project twice. Fix them in Dynamics; the next sync takes them off this list.</div>
+    <div id="deal-quality"></div>
+
     <div class="dd-sub-title" style="margin-top:22px;" id="lead-followups-title">Lead follow-ups from reps</div>
     <div class="upload-hint">A rep made contact with a lead that is still “Forwarded” in Dynamics. Forwarded leads are already disqualified there, so open the lead, <b>Reactivate</b> it, then <b>Qualify</b> it (account + contact; with an opportunity when the rep reports a project). The next sync takes it off this list; Mark processed does that right away. “Not interested” needs nothing in Dynamics: the lead is already closed. Rates per firm and all notes are on <a href="/reps#leads">Reps, Lead follow-up</a>.</div>
     <div id="lead-followups"></div>
@@ -1721,6 +1725,37 @@
     }));
   }
 
+  // Open deals with gaps, and possible duplicate deals (migration 0097).
+  async function loadDealQuality() {
+    const box = document.getElementById('deal-quality');
+    const { data, error } = await client.rpc('get_deal_quality');
+    if (error) { box.innerHTML = `<div class="empty-note">Could not load: ${escapeHtml(error.message)}</div>`; return; }
+    const missing = data?.missing || [], dups = data?.duplicates || [];
+    const origin = (o) => o === 'PVS Portal' ? 'AVL registration' : o === 'User' ? 'Typed in Dynamics' : (o || '');
+    const day = (d) => d ? new Date(d + 'T12:00:00').toLocaleDateString() : '';
+    const side = (d) => `<b>${escapeHtml(d.name)}</b><br><span class="small-muted">${escapeHtml(origin(d.origin))} · created ${day(d.created_date)}${d.location ? ' · ' + escapeHtml(d.location) : ''}${d.dealer ? ' · ' + escapeHtml(d.dealer) : ''}</span><br>
+      <span class="status-badge ${d.status === 'Won' ? 'won' : d.status === 'Lost' ? 'lost' : 'open'}">${escapeHtml(d.status)}</span>${d.actual_close_date ? ' ' + day(d.actual_close_date) : ''}${d.value_usd != null ? ' · ' + fmtUsd0(d.value_usd) : ''}`;
+    box.innerHTML = (missing.length ? `<div style="overflow-x:auto;"><table class="detail"><thead><tr>
+        <th>Firm</th><th>Deal</th><th>Type</th><th>Created</th><th>Expected close</th><th>Missing</th></tr></thead><tbody>${missing.map(d => `<tr>
+        <td>${escapeHtml(d.firm)}</td><td>${escapeHtml(d.name)}${d.location ? `<br><span class="small-muted">${escapeHtml(d.location)}</span>` : ''}${d.dealer ? `<br><span class="small-muted">${escapeHtml(d.dealer)}</span>` : ''}</td>
+        <td>${escapeHtml(origin(d.origin))}</td><td>${day(d.created_date)}</td><td>${day(d.expected_close_date)}</td>
+        <td><b>${escapeHtml((d.problems || []).join(', '))}</b></td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="empty-note">Every open deal has a location and a dealer.</div>')
+      + (dups.length ? `<div style="overflow-x:auto;margin-top:12px;"><table class="detail"><thead><tr>
+        <th>Firm</th><th>Deal</th><th>Maybe the same as</th><th></th></tr></thead><tbody>${dups.map(p => `<tr>
+        <td>${escapeHtml(p.firm)}</td><td>${side(p.a)}</td><td>${side(p.b)}</td>
+        <td><button type="button" class="link-btn" data-not-dup="${escapeHtml(p.a.deal_id)}|${escapeHtml(p.b.deal_id)}">Not a duplicate</button></td></tr>`).join('')}</tbody></table></div>`
+      : '<div class="empty-note" style="margin-top:12px;">No possible duplicate deals.</div>');
+    box.querySelectorAll('[data-not-dup]').forEach(btn => btn.addEventListener('click', async () => {
+      if (!confirm('These are two different projects? They will not be listed here again.')) return;
+      btn.disabled = true;
+      const [a, b] = btn.dataset.notDup.split('|');
+      const { error: e2 } = await client.rpc('dismiss_deal_duplicate', { p_a: a, p_b: b });
+      if (e2) { alert('Could not save: ' + e2.message); btn.disabled = false; return; }
+      loadDealQuality();
+    }));
+  }
+
   // ---------- Lead follow-ups to process in Dynamics ----------
   // Only follow-ups on leads still "Forwarded" in Dynamics: once the lead is
   // qualified or disqualified there, it drops off by itself after the sync.
@@ -3030,7 +3065,7 @@
     document.getElementById('activity-search-to').value = nowMonth;
     document.getElementById('activity-search-from').value = trailingMonths(nowMonth, 6)[5];
     await fetchAllAttachmentCounts();
-    await Promise.all([loadActivitySearchRange(), loadAuditLog(), loadPipelineEntries(), loadForecast(), loadPriceListStatus(), loadRepProjects(), loadDealUpdates(), loadLeadFollowups(), loadCrossrefVersions(), loadRepNews(), refreshImportKpis(), loadCompanyMappings(), loadEducationRecords(), loadPipelineCsvEntries(), loadSelloutRecords(), loadImportHistory()]);
+    await Promise.all([loadActivitySearchRange(), loadAuditLog(), loadPipelineEntries(), loadForecast(), loadPriceListStatus(), loadRepProjects(), loadDealUpdates(), loadDealQuality(), loadLeadFollowups(), loadCrossrefVersions(), loadRepNews(), refreshImportKpis(), loadCompanyMappings(), loadEducationRecords(), loadPipelineCsvEntries(), loadSelloutRecords(), loadImportHistory()]);
     switchTab((window.location.hash || '').replace('#', ''));
     // Deep link from the dashboard work list: /admin?filter=skipped#mappings
     const mapFilter = new URLSearchParams(location.search).get('filter');
