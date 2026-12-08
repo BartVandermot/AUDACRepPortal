@@ -286,16 +286,19 @@ async function applyDealUpdate(svc: any, updateId: string, userId: string | null
   let portal: any = null;
   if (u.proposed_status === "Won" || u.proposed_status === "Lost") {
     const action = u.proposed_status === "Won" ? "WinOpportunity" : "LoseOpportunity";
+    // A duplicate (0098, set by a manager) is closed as Canceled, not Lost,
+    // so it doesn't count as a lost deal.
+    const dup = u.proposed_status === "Lost" && u.close_as_duplicate === true;
     // deno-lint-ignore no-explicit-any
     const close: any = {
-      subject: `${u.proposed_status}, reported by ${who} in the AUDAC Rep App`.slice(0, 200),
+      subject: (dup ? `Duplicate, closed by ${who} in the AUDAC Rep App` : `${u.proposed_status}, reported by ${who} in the AUDAC Rep App`).slice(0, 200),
       "opportunityid@odata.bind": `/opportunities(${u.crm_id})`,
     };
     if (u.proposed_close_date) close.actualend = u.proposed_close_date;
     if (u.note) close.description = String(u.note).slice(0, 2000);
-    const r = await dv("POST", action, { OpportunityClose: close, Status: u.proposed_status === "Won" ? STATUS_WON : STATUS_LOST });
+    const r = await dv("POST", action, { OpportunityClose: close, Status: u.proposed_status === "Won" ? STATUS_WON : dup ? STATUS_CANCELED : STATUS_LOST });
     if (!r.ok) return await fail(`Closing the deal failed: ${r.error}`);
-    result = u.proposed_status === "Won" ? "closed as won" : "closed as lost";
+    result = u.proposed_status === "Won" ? "closed as won" : dup ? "closed as duplicate (canceled)" : "closed as lost";
     portal = {
       status: u.proposed_status,
       stage: u.proposed_status,
