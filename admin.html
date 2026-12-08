@@ -311,7 +311,7 @@
     <div id="deal-updates"></div>
 
     <div class="dd-sub-title" style="margin-top:22px;">Deals to fix in Dynamics</div>
-    <div class="upload-hint">Open deals that no rep can see properly: without a location the portal can't place them in a territory or area, and an opportunity typed in Dynamics without an involved installer has no dealer (AVL registrations often name none; those are not listed). Below that: deals in the same firm with (nearly) the same name, created within 45 days of each other, which may be the same project twice. Fix them in Dynamics; the next sync takes them off this list.</div>
+    <div class="upload-hint">Open deals that no rep can see properly: without a location the portal can't place them in a territory or area, and an opportunity typed in Dynamics without an involved installer has no dealer (AVL registrations often name none; those are not listed). Below that: deals in the same firm with (nearly) the same name, created within 45 days of each other, which may be the same project twice. Reps see the missing location or dealer on My territory and can add it there (Dynamics follows by itself); or fix it in Dynamics. Either way it leaves this list.</div>
     <div id="deal-quality"></div>
 
     <div class="dd-sub-title" style="margin-top:22px;" id="lead-followups-title">Lead follow-ups from reps</div>
@@ -1702,7 +1702,9 @@
         <td>${new Date(u.created_at).toLocaleDateString()}</td>
         <td>${escapeHtml(firmName(u.rep_firm_id))}</td>
         <td>${escapeHtml(u.project_name || u.crm_id)}</td>
-        <td><span class="status-badge ${u.proposed_status === 'Won' ? 'won' : u.proposed_status === 'Lost' ? 'lost' : 'open'}">${escapeHtml(u.proposed_status === 'Open' ? 'Moved' : u.proposed_status)}</span>${u.proposed_close_date ? ` ${escapeHtml(u.proposed_close_date)}` : ''}</td>
+        <td>${u.proposed_status === 'Open' && !u.proposed_close_date
+          ? `<span class="status-badge open">Details</span>${u.proposed_location ? `<br><span class="small-muted">Location: ${escapeHtml(u.proposed_location)}</span>` : ''}${u.proposed_dealer_name ? `<br><span class="small-muted">Dealer: ${escapeHtml(u.proposed_dealer_name)}</span>` : ''}`
+          : `<span class="status-badge ${u.proposed_status === 'Won' ? 'won' : u.proposed_status === 'Lost' ? 'lost' : 'open'}">${escapeHtml(u.proposed_status === 'Open' ? 'Moved' : u.close_as_duplicate ? 'Duplicate' : u.proposed_status)}</span>${u.proposed_close_date ? ` ${escapeHtml(u.proposed_close_date)}` : ''}`}</td>
         <td>${u.note ? `<b>${escapeHtml(u.note)}</b>` : ''}</td>
         <td>${escapeHtml(u.submitted_by_email || '')}${u.source ? ` <span class="small-muted">(${escapeHtml(u.source)})</span>` : ''}</td>
         <td>${state(u)}</td>

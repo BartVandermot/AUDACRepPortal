@@ -272,7 +272,7 @@ async function applyDealUpdate(svc: any, updateId: string, userId: string | null
     return { error: msg };
   };
 
-  const g = await dv("GET", `opportunities(${u.crm_id})?$select=statecode,name`);
+  const g = await dv("GET", `opportunities(${u.crm_id})?$select=statecode,name,pvs_opportunitylocation,_pvs_involvedinstallerid_value`);
   if (!g.ok) return await fail(`Reading the deal failed: ${g.error}`);
   if (g.data?.statecode !== 0) {
     // Closed in Dynamics already (by someone, or by an earlier update): nothing to do.
@@ -304,13 +304,37 @@ async function applyDealUpdate(svc: any, updateId: string, userId: string | null
       stage: u.proposed_status,
       actual_close_date: u.proposed_close_date || new Date().toISOString().slice(0, 10),
     };
-  } else if (u.proposed_close_date) {
-    const r = await dv("PATCH", `opportunities(${u.crm_id})`, { estimatedclosedate: u.proposed_close_date }, { "If-Match": "*" });
-    if (!r.ok) return await fail(`Updating the date failed: ${r.error}`);
-    result = `expected close date set to ${u.proposed_close_date}`;
-    portal = { expected_close_date: u.proposed_close_date };
   } else {
-    result = "nothing to change in Dynamics";
+    // Still open: a new expected close date, and/or the location and dealer a
+    // rep filled in (0099). Those two only go into empty fields: a value
+    // someone already put in Dynamics is left alone.
+    const patch: Record<string, unknown> = {};
+    const done: string[] = [];
+    if (u.proposed_close_date) {
+      patch.estimatedclosedate = u.proposed_close_date;
+      done.push(`expected close date set to ${u.proposed_close_date}`);
+      portal = { expected_close_date: u.proposed_close_date };
+    }
+    if (u.proposed_location && !String(g.data?.pvs_opportunitylocation || "").trim()) {
+      patch.pvs_opportunitylocation = String(u.proposed_location).slice(0, 100);
+      done.push(`location set to ${u.proposed_location}`);
+    }
+    if (u.proposed_dealer_account && !g.data?._pvs_involvedinstallerid_value) {
+      // A company the rep added themselves gets its Dynamics id from the CRM
+      // write-back; until then, try again later.
+      const { data: cur } = await svc.rpc("crm_current_id", { p_kind: "account", p_id: u.proposed_dealer_account });
+      const acct = String(cur || u.proposed_dealer_account);
+      if (acct.startsWith("manual:")) return await fail(`The dealer ${u.proposed_dealer_name || ""} is not in Dynamics yet; trying again later`);
+      patch["pvs_involvedinstallerid@odata.bind"] = `/accounts(${acct})`;
+      done.push(`involved installer set to ${u.proposed_dealer_name || acct}`);
+    }
+    if (Object.keys(patch).length) {
+      const r = await dv("PATCH", `opportunities(${u.crm_id})`, patch, { "If-Match": "*" });
+      if (!r.ok) return await fail(`Updating the deal failed: ${r.error}`);
+      result = done.join(", ");
+    } else {
+      result = u.proposed_location || u.proposed_dealer_account ? "already filled in Dynamics, left alone" : "nothing to change in Dynamics";
+    }
   }
 
   const now = new Date().toISOString();

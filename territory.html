@@ -47,6 +47,13 @@
   .update-form .form-actions { grid-column: 1 / -1; display: flex; gap: var(--space-2); justify-content: flex-end; }
   .update-form .button-primary { width: auto; min-height: 40px; padding: 0 18px; }
   .update-form textarea { min-height: 60px; }
+  .combo { position: relative; }
+  .combo-list { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); padding: 4px; border-radius: var(--radius-input); background: var(--color-surface); border: 1px solid var(--color-border); box-shadow: 0 12px 28px rgba(0,0,0,.35); max-height: 280px; overflow-y: auto; }
+  .combo-item { padding: 10px 12px; min-height: 44px; font-size: 15px; cursor: pointer; color: var(--color-text-primary); border-radius: 8px; }
+  .combo-item:hover, .combo-item:focus { background: rgba(255,255,255,0.06); outline: none; }
+  .combo-item-sub { color: var(--color-text-muted); font-size: 13px; margin-left: 6px; }
+  .combo-empty { padding: 10px 12px; font-size: 13px; color: var(--color-text-muted); }
+  .field-hint { font-size: 13px; line-height: 18px; color: var(--color-text-muted); margin: var(--space-1) 0 0; }
   .lead-contact { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 2px; font-size: 13.5px; line-height: 20px; }
   .lead-contact a { color: var(--color-gold); text-decoration: none; overflow-wrap: anywhere; }
   .lead-contact a:hover { text-decoration: underline; }
@@ -360,6 +367,11 @@
 
   // ---------- Deals ----------
   let dealsCache = [];
+  let myFirmId = null;
+  // A deal AUDAC can't place: no location means no territory or area; no
+  // dealer means nobody knows who installs it (0099).
+  const noDealer = (d) => !d.account_name || /^dealer not specified/i.test(d.account_name);
+  const noLocation = (d) => !String(d.location || '').trim();
   const needsUpdate = (d) => d.status === 'Open' && d.expected_close_date && d.expected_close_date < todayIso && !d.pending_status;
 
   function dealItem(d) {
@@ -370,7 +382,12 @@
     const dateLine = d.status === 'Open'
       ? (d.expected_close_date ? `Expected close ${fmtDate(d.expected_close_date)}` : 'No expected close date')
       : `${d.status} ${d.actual_close_date ? fmtDate(d.actual_close_date) : ''}`;
-    const where = [d.account_name, d.location, d.stage].filter(Boolean).map(esc).join(' · ');
+    const where = [noDealer(d) ? '' : d.account_name, d.location, d.stage].filter(Boolean).map(esc).join(' · ');
+    const missing = d.status === 'Open' ? [noLocation(d) ? 'location' : '', noDealer(d) ? 'dealer' : ''].filter(Boolean) : [];
+    const missingLine = d.details_sent ? `<span class="deal-meta"><span class="chip gold">${AudacShell.icon('check')}Updating AUDAC's CRM: details</span></span>`
+      : !missing.length ? ''
+      : noLocation(d) ? `<span class="sub warn">No location yet, so AUDAC can't place this deal in a territory${noDealer(d) ? ', and no dealer' : ''}. Know it? Add details.</span>`
+      : '<span class="sub">Dealer not known yet. Know it? Add details.</span>';
     const bom = Array.isArray(d.bom) ? d.bom : [];
     const value = d.dealer_value_usd != null
       ? `<span class="value">≈ ${fmtMoney(d.dealer_value_usd)} at dealer price</span>${d.dealer_value_missing ? `<span>${d.dealer_value_missing} ${d.dealer_value_missing === 1 ? 'product' : 'products'} without a U.S. price</span>` : ''}`
@@ -387,8 +404,9 @@
         ${registered || value ? `<span class="deal-meta">${registered}${value}</span>` : ''}
         <span class="sub${overdue ? ' warn' : ''}">${dateLine}${overdue ? ' — date has passed. Still on?' : ''}</span>
         ${d.status === 'Open' ? ageLine(d.created_date, d.opportunity_type === 'Registered Project' ? 'Registered' : 'Created', !overdue) : ''}
+        ${missingLine}
         ${bomList}</div>
-      <div class="actions">${pending}${assignSelect('deal', d.crm_id, d.owner_id, d.owner_by_hand)}${d.status === 'Open' ? `<button type="button" class="button-secondary" data-update="${esc(d.crm_id)}">${overdue ? 'Update status' : 'Update'}</button>` : ''}</div>
+      <div class="actions">${pending}${assignSelect('deal', d.crm_id, d.owner_id, d.owner_by_hand)}${missing.length && !d.details_sent ? `<button type="button" class="button-secondary" data-details="${esc(d.crm_id)}">Add details</button>` : ''}${d.status === 'Open' ? `<button type="button" class="button-secondary" data-update="${esc(d.crm_id)}">${overdue ? 'Update status' : 'Update'}</button>` : ''}</div>
     </li>`;
   }
 
@@ -456,9 +474,87 @@
     });
     statusSel.focus();
   }
+  // Location and dealer for a deal that has none (0099). The dealer is picked
+  // from the firm's own companies, so it is the same company in Dynamics.
+  function openDetailsForm(crmId) {
+    document.querySelectorAll('.update-form').forEach(f => f.remove());
+    const li = document.querySelector(`li[data-crm="${CSS.escape(crmId)}"]`);
+    const d = dealsCache.find(x => x.crm_id === crmId);
+    if (!li || !d) return;
+    const pickHint = "Pick it from the list, so AUDAC's CRM links the same company.";
+    const form = document.createElement('form');
+    form.className = 'update-form';
+    form.innerHTML = `
+      ${noLocation(d) ? '<div class="field"><label for="dt-loc">Location</label><input id="dt-loc" type="text" maxlength="100" placeholder="City, state" autocomplete="off"></div>' : ''}
+      ${noDealer(d) ? `<div class="field${noLocation(d) ? '' : ' wide'}"><label for="dt-dealer">Dealer or integrator</label>
+        <div class="combo"><input id="dt-dealer" type="text" placeholder="Search your companies" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="dt-dealer-list">
+        <div class="combo-list" id="dt-dealer-list" role="listbox" hidden></div></div>
+        <p class="field-hint" id="dt-dealer-hint">${pickHint}</p></div>` : ''}
+      <div class="field wide"><label for="dt-note">Note for AUDAC (optional)</label><textarea id="dt-note" placeholder="e.g. the dealer is not in the list: its name and city"></textarea></div>
+      <p class="form-msg" id="dt-msg" hidden></p>
+      <div class="form-actions"><button type="button" class="button-secondary" id="dt-cancel">Cancel</button><button type="submit" class="button-primary" id="dt-send">Send</button></div>`;
+    li.appendChild(form);
+    let dealer = null;
+    const dIn = form.querySelector('#dt-dealer');
+    if (dIn) {
+      const list = form.querySelector('#dt-dealer-list'), hint = form.querySelector('#dt-dealer-hint');
+      let t = null, seq = 0;
+      const close = () => { list.hidden = true; dIn.setAttribute('aria-expanded', 'false'); };
+      dIn.addEventListener('input', () => {
+        dealer = null;
+        hint.textContent = pickHint;
+        clearTimeout(t);
+        const q = dIn.value.trim();
+        if (q.length < 2) { close(); return; }
+        t = setTimeout(async () => {
+          const mine = ++seq;
+          const { data, error } = await client.rpc('search_crm_accounts', { p_query: q, p_firm_id: myFirmId, p_limit: 8 });
+          if (mine !== seq) return;
+          const rows = error ? [] : (data || []);
+          list.innerHTML = rows.length
+            ? rows.map(a => `<div class="combo-item" role="option" data-id="${esc(a.external_id)}" data-name="${esc(a.name)}">${esc(a.name)}${a.city || a.state_code ? `<span class="combo-item-sub">${esc([a.city, a.state_code].filter(Boolean).join(', '))}</span>` : ''}</div>`).join('')
+            : '<div class="combo-empty">Not among your companies. Put the name and city in the note.</div>';
+          list.hidden = false;
+          dIn.setAttribute('aria-expanded', 'true');
+        }, 250);
+      });
+      // mousedown, so the pick lands before the input loses focus
+      list.addEventListener('mousedown', (e) => {
+        const it = e.target.closest('.combo-item');
+        if (!it) return;
+        e.preventDefault();
+        dealer = { id: it.dataset.id, name: it.dataset.name };
+        dIn.value = it.dataset.name;
+        hint.textContent = 'Linked to ' + it.dataset.name + '.';
+        close();
+      });
+      dIn.addEventListener('blur', close);
+    }
+    form.querySelector('#dt-cancel').addEventListener('click', () => form.remove());
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const msg = form.querySelector('#dt-msg');
+      const locIn = form.querySelector('#dt-loc');
+      const loc = locIn ? locIn.value.trim() || null : null;
+      const note = form.querySelector('#dt-note').value.trim() || null;
+      if (dIn && dIn.value.trim() && !dealer) { msg.hidden = false; msg.textContent = 'Pick the dealer from the list, or clear it and put the name in the note.'; return; }
+      if (!loc && !dealer && !note) { msg.hidden = false; msg.textContent = 'Add a location, a dealer or a note.'; return; }
+      const btn = form.querySelector('#dt-send');
+      btn.disabled = true; btn.textContent = 'Sending…';
+      const { error } = await client.rpc('submit_deal_details', { p_crm_id: crmId, p_location: loc, p_dealer_account: dealer ? dealer.id : null, p_note: note });
+      if (error) { msg.hidden = false; msg.textContent = 'Could not send: ' + error.message; btn.disabled = false; btn.textContent = 'Send'; return; }
+      // Same as the database did: the deal shows it at once.
+      Object.assign(d, { details_sent: true }, loc ? { location: loc } : {}, dealer ? { account_name: dealer.name } : {});
+      renderAll();
+    });
+    (locIn0(form) || dIn || form.querySelector('#dt-note')).focus();
+  }
+  const locIn0 = (form) => form.querySelector('#dt-loc');
   $('deals-list').addEventListener('click', (e) => {
     const b = e.target.closest('[data-update]');
-    if (b) openUpdateForm(b.dataset.update);
+    if (b) { openUpdateForm(b.dataset.update); return; }
+    const dt = e.target.closest('[data-details]');
+    if (dt) openDetailsForm(dt.dataset.details);
   });
 
   // ---------- Leads ----------
@@ -771,6 +867,7 @@
     if (profile?.role === 'executive') { window.location.href = '/executive'; return; }
     if (window.AudacOutbox) AudacOutbox.init(client, session.user.id); // sends what waits, quietly
     const firm = (firms || []).find(f => f.id === profile?.rep_firm_id);
+    myFirmId = profile?.rep_firm_id || null;
     AudacShell.setUser({ name: profile?.full_name || session.user.email, sub: firm ? firm.name : session.user.email });
     AudacShell.setSection(firm ? firm.name : '');
     if (profile?.is_active === false || !firm || !profile?.approved_at) {
