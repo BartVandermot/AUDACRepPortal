@@ -286,8 +286,11 @@
       <div class="action-row" style="margin-top:0;">
         <button class="audac-btn" id="generate-agenda-btn">Generate Monthly Review Agenda</button>
         <button class="audac-btn-outline" id="finalize-review-btn"></button>
+        <button class="audac-btn-outline" id="email-overview-btn" hidden title="Opens a mail to the firm's rep admin in your own mail app and downloads the overview PDF to attach">Email overview</button>
+        <button class="audac-btn-outline" id="download-overview-btn" hidden title="The month overview for the firm as PDF: no RAG, purchase values or manager notes">Download PDF</button>
         <button class="audac-btn-outline" id="close-drilldown-btn">Close</button>
         <span id="finalize-status" style="font-size:12px;color:#999;align-self:center;"></span>
+        <span id="overview-status" style="font-size:12px;color:#999;align-self:center;"></span>
       </div>
     </div>
 
@@ -350,6 +353,8 @@
   let currentReviewRow = null;
   // Per-rep breakdown of the firm on screen (get_rep_scorecard, 0087).
   let repScore = { firmId: null, month: null, rows: [] };
+  // The drilldown's activities, for the month overview mail.
+  let ddMonthData = { firmId: null, month: null, acts: [], pipe: [], edu: [], repByCreator: new Map() };
   let unassignedReps = [];
   let newRepsLast7Days = 0;
 
@@ -665,6 +670,8 @@
     repScore = { firmId, month, rows: repRes.data || [] };
 
     currentReviewRow = review.data || null;
+    ddMonthData = { firmId, month, acts: acts.data || [], pipe: [], edu: [], repByCreator: new Map() };
+    document.getElementById('overview-status').innerHTML = '';
     const locked = !!(currentReviewRow && currentReviewRow.is_finalized);
     renderFinalizeUI(locked);
     renderRepScore(locked);
@@ -675,6 +682,7 @@
     document.getElementById('dd-feedback-status').textContent = '';
 
     const repByCreator = await fetchRepsByCreator(acts.data || []);
+    Object.assign(ddMonthData, { pipe: pipe.data || [], edu: edu.data || [], repByCreator });
     const ddActivity = document.getElementById('dd-activity');
     ddActivity.innerHTML = renderActivityTable(acts.data || [], { locked, repByCreator });
     wireActivityRows(ddActivity, acts.data || [], refreshAfterActivityChange);
@@ -787,6 +795,8 @@
     const btn = document.getElementById('finalize-review-btn');
     const status = document.getElementById('finalize-status');
     btn.textContent = locked ? 'Un-finalize Review' : 'Finalize Review';
+    document.getElementById('email-overview-btn').hidden = !locked;
+    document.getElementById('download-overview-btn').hidden = !locked;
     if (locked && currentReviewRow?.finalized_at) {
       status.textContent = `🔒 Finalized ${new Date(currentReviewRow.finalized_at).toLocaleDateString()}`;
     } else {
@@ -815,7 +825,225 @@
     if (error) { alert('Failed to update finalize status: ' + error.message); return; }
     await openDrilldown(selectedFirmId, { scroll: false });
     await refreshReviewState();
+    if (!locked) overviewStatus('Finalized. Use <b>Email overview</b> to send the month to the firm.');
   });
+
+  // ---------- Month overview to the firm's rep admin ----------
+  // A PDF for the firm (what reps see elsewhere, nothing more: no RAG, no AVL
+  // purchase values, no sell-out, no manager notes) plus a short mail.
+  // The PDF downloads; with the mail, it opens in the manager's own mail app
+  // (from their address, editable) to drag the PDF into.
+  const PDFMAKE = [
+    ['https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.20/pdfmake.min.js', 'sha512-3UPyJyVWGE3fxbMXeKW+XANfpCDOZPZUYKnkjr3oMnNR12pM21HQW6qkDzFfx/F5RjT6GC9Y4sdhlqiN95Q6Bw=='],
+    ['https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.20/vfs_fonts.min.js', 'sha512-Y7muj1VaXLhN0OxEZ99vVxM4/o9aaYF7Plz22TiuABHFvrqWp9W9hYankFs1q2E2Kqj2ppcIyGXgnMAIK0JjJQ=='],
+  ];
+  function overviewStatus(html) { document.getElementById('overview-status').innerHTML = html; }
+
+  function loadScriptOnce(src, integrity) {
+    if (document.querySelector(`script[src="${src}"]`)) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = src; s.integrity = integrity; s.crossOrigin = 'anonymous';
+      s.onload = resolve; s.onerror = () => reject(new Error('Could not load the PDF tool.'));
+      document.head.appendChild(s);
+    });
+  }
+  async function loadPdfMake() {
+    if (window.pdfMake?.vfs) return;
+    await loadScriptOnce(...PDFMAKE[0]);
+    await loadScriptOnce(...PDFMAKE[1]);
+  }
+  async function logoDataUrl() {
+    try {
+      const blob = await (await fetch('/icons/icon-192.png')).blob();
+      return await new Promise((res) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => res(null); r.readAsDataURL(blob); });
+    } catch (e) { return null; }
+  }
+
+  // Everything the mail and the PDF need, read from the open drilldown.
+  async function overviewData({ withMail }) {
+    const firmId = selectedFirmId, month = monthInput.value;
+    const row = scorecardCache.find(r => r.rep_firm_id === firmId);
+    if (!row) return null;
+    let to = [];
+    if (withMail) {
+      const { data: people, error } = await client.from('profiles')
+        .select('full_name, email, is_rep_admin, is_test_account')
+        .eq('rep_firm_id', firmId).eq('role', 'rep').eq('is_active', true).not('approved_at', 'is', null);
+      if (error) throw new Error('Could not load the firm\'s reps: ' + error.message);
+      const real = (people || []).filter(p => p.email && !p.is_test_account);
+      to = real.filter(p => p.is_rep_admin);
+      if (!to.length) {
+        if (!real.length) throw new Error(row.firm_name + ' has no rep account to email yet.');
+        if (!confirm(row.firm_name + ' has no rep admin. Send the overview to its ' + plural(real.length, 'rep') + ' instead?')) return null;
+        to = real;
+      }
+    }
+    const same = ddMonthData.firmId === firmId && ddMonthData.month === month;
+    const acts = same ? ddMonthData.acts : [];
+    const byType = {};
+    acts.forEach(a => { byType[a.activity_type] = (byType[a.activity_type] || 0) + 1; });
+    const firstNames = to.map(p => String(p.full_name || '').trim().split(/\s+/)[0]).filter(Boolean);
+    return {
+      firmId, month, row, to, acts,
+      byType: Object.entries(byType).sort((a, b) => b[1] - a[1]),
+      pipe: same ? ddMonthData.pipe : [], edu: same ? ddMonthData.edu : [],
+      repByCreator: same ? ddMonthData.repByCreator : new Map(),
+      reps: repScore.firmId === firmId && repScore.month === month ? repScoreRows().filter(r => r.rep_id) : [],
+      leads: leadStats(firmId),
+      reported: (leadData.byLead.get(firmId) || []).filter(f => inMonth(f.created_at, month)),
+      feedback: document.getElementById('dd-feedback').value.trim(),
+      greeting: firstNames.length && firstNames.length === to.length && to.length <= 3
+        ? 'Hi ' + firstNames.join(firstNames.length === 2 ? ' and ' : ', ') + ',' : 'Hi all,',
+      subject: `Your AUDAC overview for ${monthLabel(month)}`,
+      fileName: `AUDAC overview ${row.firm_name.replace(/[\\/:*?"<>|]/g, '')} ${month}.pdf`,
+    };
+  }
+
+  // The summary lines, shared by the mail and the PDF.
+  function overviewSummary(d) {
+    const n = (v) => Number(v || 0);
+    const out = [[`Activities`, `${n(d.row.activity_count)}`]];
+    if (n(d.row.demo_gear_count)) out.push(['Demo gear used', `${n(d.row.demo_gear_count)} times`]);
+    out.push(['New opportunities', `${n(d.row.new_pipeline_count)}`], ['Open opportunities', `${n(d.row.open_pipeline_count)}`]);
+    if (n(d.row.education_count)) out.push(['Education certificates', `${n(d.row.education_count)}`]);
+    if (d.leads.handed.length) out.push([`Leads of the last ${AudacShell.LEAD_FOLLOW_UP_DAYS} days`, `${d.leads.done.length} of ${d.leads.handed.length} followed up${d.leads.waiting.length ? `, ${d.leads.waiting.length} still waiting` : ''}`]);
+    return out;
+  }
+
+  function overviewMailText(d, attached) {
+    const lines = [d.greeting, '',
+      `Here is ${d.row.firm_name}'s ${monthLabel(d.month)} overview from the AUDAC Rep Portal. Thanks for the work behind it.`, ''];
+    overviewSummary(d).forEach(([k, v]) => lines.push(`${k}: ${v}`));
+    if (d.feedback) lines.push('', 'Our feedback:', d.feedback);
+    lines.push('', attached ? 'The attached PDF has the details: every activity, the leads and the opportunities of the month.' : '',
+      `Your leads and deals are always up to date here: ${location.origin}/territory`, '', 'Thanks,');
+    return lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
+  }
+  async function overviewPdf(d) {
+    await loadPdfMake();
+    const logo = await logoDataUrl();
+    const GOLD = '#b8873a', MUTED = '#6b6b6b', LINE = '#dddddd';
+    const n = (v) => Number(v || 0);
+    const fmtDate = (iso) => iso ? new Date(String(iso).slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+    const table = (head, rows, widths) => ({
+      table: { headerRows: 1, widths: widths || head.map(() => '*'), body: [head.map(h => ({ text: h, style: 'th' })), ...rows.map(r => r.map(c => ({ text: c == null ? '' : String(c), style: 'td' })))] },
+      layout: { hLineWidth: (i) => (i === 1 ? 0.8 : 0.4), vLineWidth: () => 0, hLineColor: (i) => (i === 1 ? GOLD : LINE), paddingTop: () => 4, paddingBottom: () => 4, paddingLeft: () => 4, paddingRight: () => 6 },
+      margin: [0, 0, 0, 14],
+    });
+    const h2 = (t) => ({ text: t, style: 'h2' });
+    const none = (t) => ({ text: t, style: 'muted', margin: [0, 0, 0, 14] });
+    const leadById = new Map(leadData.leads.map(l => [l.external_id, l]));
+    const leadName = (l) => l ? [l.company, l.full_name].filter(Boolean).join(' · ') : '';
+    const showRep = d.leads.late.some(leadRep);
+
+    const summary = overviewSummary(d);
+    const content = [
+      { columns: [
+          logo ? { image: logo, width: 46 } : { text: 'AUDAC', bold: true, fontSize: 18, width: 70 },
+          { stack: [{ text: d.row.firm_name, style: 'h1' }, { text: `Monthly overview · ${monthLabel(d.month)}`, color: MUTED }], margin: [12, 4, 0, 0] },
+        ], margin: [0, 0, 0, 16] },
+      { table: { widths: summary.map(() => '*'), body: [
+          summary.map(([k]) => ({ text: k.toUpperCase(), fontSize: 7, color: MUTED, characterSpacing: 0.5 })),
+          summary.map(([, v]) => ({ text: v, fontSize: v.length > 12 ? 10 : 16, bold: true })),
+        ] }, layout: { hLineWidth: (i, node) => (i === 0 || i === node.table.body.length ? 0.8 : 0), vLineWidth: () => 0, hLineColor: () => GOLD, paddingTop: () => 6, paddingBottom: () => 6 }, margin: [0, 0, 0, 18] },
+    ];
+    if (d.feedback) content.push(h2('Feedback from AUDAC'), { text: d.feedback, margin: [0, 0, 0, 16], lineHeight: 1.3 });
+
+    content.push(h2('Activities by type'));
+    content.push(d.byType.length ? table(['Activity type', 'Count'], d.byType, ['*', 60]) : none('No activities logged this month.'));
+    if (d.reps.length > 1) {
+      content.push(h2('Per rep'));
+      content.push(table(['Rep', 'Activities', 'Leads reported', 'Leads waiting', 'Open deals', 'New deals'],
+        d.reps.map(r => [r.full_name || '(no name)', n(r.activity_count), n(r.leads_followed_up), n(r.leads_waiting), n(r.open_deals), n(r.new_deals)]),
+        ['*', 52, 60, 56, 52, 48]));
+    }
+    if (d.acts.length) {
+      content.push(h2('Activity log'));
+      content.push(table(['Date', 'Logged by', 'Account', 'Contact', 'Type', 'Activity', 'Demo gear'],
+        d.acts.map(a => [fmtDate(a.entry_date), d.repByCreator?.get(a.created_by) || '', a.account_name, a.contact_name || '', a.contact_type, a.activity_type, a.demo_gear_used ? 'Yes' : '']),
+        [52, 64, '*', 62, 52, 82, 34]));
+    }
+    content.push(h2('Leads'));
+    if (!d.leads.handed.length) content.push(none(`No leads handed to ${d.row.firm_name} in the last ${AudacShell.LEAD_FOLLOW_UP_DAYS} days.`));
+    else {
+      content.push({ text: `${d.leads.done.length} of ${d.leads.handed.length} leads of the last ${AudacShell.LEAD_FOLLOW_UP_DAYS} days followed up. ${d.leads.late.length ? `${d.leads.late.length} waiting for more than ${LEAD_WAIT_DAYS} days.` : `None waiting for more than ${LEAD_WAIT_DAYS} days.`}`, margin: [0, 0, 0, 8] });
+      if (d.reported.length) content.push({ text: `Reported in ${monthLabel(d.month)}`, style: 'h3' },
+        table(['Date', 'Lead', 'Outcome', 'Note', 'By'], d.reported.map(f => [fmtDate(f.created_at), leadName(leadById.get(f.lead_external_id)), LEAD_OUTCOMES[f.outcome] || f.outcome, f.note || '', f.submitted_by_name || '']), [52, '*', 90, '*', 70]));
+      if (d.leads.late.length) content.push({ text: 'Waiting for follow-up, oldest first', style: 'h3' },
+        table(['Lead', 'City / State', ...(showRep ? ['Rep'] : []), 'Waiting'],
+          d.leads.late.map(l => [leadName(l), [l.city, l.state_code].filter(Boolean).join(', '), ...(showRep ? [leadRep(l)] : []), `${leadAge(l)} days`]),
+          ['*', 100, ...(showRep ? [80] : []), 50]));
+    }
+    content.push(h2(`New opportunities in ${monthLabel(d.month)}`));
+    content.push(d.pipe.length ? table(['Account', 'Project', 'Stage'], d.pipe.map(p => [p.account_name, p.project_name || '', p.stage || '']), ['*', '*', 90]) : none('No new opportunities this month.'));
+    content.push(h2('Education'));
+    content.push(d.edu.length ? table(['Person', 'Company', 'Course', 'Completed'], d.edu.map(e => [e.person_name, e.company || '', e.course_name, fmtDate(e.completion_date)]), ['*', '*', '*', 60]) : none('No education certificates this month.'));
+
+    const doc = {
+      pageSize: 'LETTER', pageMargins: [40, 40, 40, 48],
+      info: { title: `${d.row.firm_name} · ${monthLabel(d.month)}`, author: 'AUDAC', subject: 'Monthly overview' },
+      defaultStyle: { fontSize: 9, color: '#1a1a1a' },
+      styles: {
+        h1: { fontSize: 18, bold: true },
+        h2: { fontSize: 11, bold: true, color: GOLD, margin: [0, 4, 0, 6] },
+        h3: { fontSize: 9, bold: true, margin: [0, 2, 0, 4] },
+        th: { fontSize: 7.5, bold: true, color: MUTED },
+        td: { fontSize: 8.5 },
+        muted: { color: MUTED, italics: true },
+      },
+      content,
+      footer: (page, pages) => ({ columns: [
+        { text: `AUDAC Rep Portal · ${location.host}`, color: MUTED, fontSize: 7.5 },
+        { text: `Page ${page} of ${pages}`, alignment: 'right', color: MUTED, fontSize: 7.5 },
+      ], margin: [40, 16, 40, 0] }),
+    };
+    const pdf = window.pdfMake.createPdf(doc);
+    return await new Promise((res) => pdf.getBlob(res));
+  }
+
+  function downloadBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = Object.assign(document.createElement('a'), { href: url, download: name });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  // withMail: also open the mail (recipients, subject, text) in the
+  // manager's mail app; the PDF goes to Downloads to drag into it.
+  let overviewBusy = false;
+  async function monthOverview(withMail) {
+    if (overviewBusy || !selectedFirmId) return;
+    const btns = ['email-overview-btn', 'download-overview-btn'].map(id => document.getElementById(id));
+    overviewBusy = true; btns.forEach(b => { b.disabled = true; });
+    try {
+      overviewStatus('Preparing the overview…');
+      const d = await overviewData({ withMail });
+      if (!d) { overviewStatus(''); return; }
+      downloadBlob(await overviewPdf(d), d.fileName);
+      if (!withMail) { overviewStatus(`PDF downloaded: <b>${escapeHtml(d.fileName)}</b>`); return; }
+      const recipients = d.to.map(p => encodeURIComponent(p.email)).join(',');
+      const body = overviewMailText(d, true);
+      let url = `mailto:${recipients}?subject=${encodeURIComponent(d.subject)}&body=${encodeURIComponent(body)}`;
+      // Long mailto links get cut off by some mail apps: then the text goes
+      // on the clipboard and the mail opens with recipients and subject only.
+      if (url.length > 1900) {
+        let copied = false;
+        try { await navigator.clipboard.writeText(body); copied = true; } catch (e) { /* no clipboard access */ }
+        url = `mailto:${recipients}?subject=${encodeURIComponent(d.subject)}`;
+        overviewStatus(copied
+          ? `Mail opened. The text is on your clipboard: paste it (Ctrl+V), then drag <b>${escapeHtml(d.fileName)}</b> from Downloads into the mail.`
+          : `Mail opened without its text (too long for your mail app). Drag <b>${escapeHtml(d.fileName)}</b> from Downloads into the mail.`);
+      } else overviewStatus(`Mail opened. Drag <b>${escapeHtml(d.fileName)}</b> from Downloads into it.`);
+      location.href = url;
+    } catch (e) {
+      overviewStatus(`<span style="color:var(--color-danger, #c0392b);">${escapeHtml(e.message || String(e))}</span>`);
+    } finally {
+      overviewBusy = false; btns.forEach(b => { b.disabled = false; });
+    }
+  }
+  document.getElementById('email-overview-btn').addEventListener('click', () => monthOverview(true));
+  document.getElementById('download-overview-btn').addEventListener('click', () => monthOverview(false));
 
   // Accounts assigned to a firm (via crm_accounts.rep_firm_id) with no activity
   // entry linked to them (account_external_id) in the trailing 3 reporting months.
