@@ -105,9 +105,9 @@ Content-Type: application/json</pre>
     <h2>Your AUDAC deals, and won, lost or moved</h2>
     <p>Only when AUDAC turned on <b>deals</b> for your key. These are the projects registered with AVL and the opportunities AUDAC keeps for your territory: the list your reps see under "Your deals" on My territory.</p>
     <h3>Fetch your deals</h3>
-    <pre>{ "type": "get_deals", "days": 90 }</pre>
-    <p style="margin-top:12px;">Returns every open deal, plus the ones closed in the last <code>days</code> (1–730, default 90). Run it once a day and create or update an opportunity in your CRM per <code>deal_id</code>; store that id on it. At most 60 fetches per hour.</p>
-    <pre>{ "ok": true, "days": 90, "deals": [
+    <pre>{ "type": "get_deals", "days": 365 }</pre>
+    <p style="margin-top:12px;">Returns every open deal, plus the ones closed in the last <code>days</code> (1–730, default 365). Open deals come back however old they are. Run it once a day and create or update an opportunity in your CRM per <code>deal_id</code>; store that id on it. At most 60 fetches per hour.</p>
+    <pre>{ "ok": true, "days": 365, "deals": [
   { "deal_id": "fe81f6dd-…", "name": "Lincoln High School", "type": "Project registration",
     "dealer": "Example AV", "location": "Omaha, NE", "state": "NE",
     "status": "Open", "stage": "Open", "registered_date": "2026-05-12",
