@@ -751,7 +751,7 @@
   // Account, or a trade-show visitor from its territory. Followed up = the
   // rep reported on it, or it is Qualified in Dynamics. "Forwarded" itself is
   // a Disqualified reason in Dynamics and says nothing about follow-up.
-  let leadData = { leads: [], latest: new Map(), byLead: new Map(), rep: new Map() };
+  let leadData = { leads: [], all: [], latest: new Map(), byLead: new Map(), rep: new Map() };
   // Which rep a lead is with, for firms that split their territory into areas (0086).
   const leadRep = (l) => leadData.rep.get(l.external_id) || '';
   const LEAD_WAIT_DAYS = 14;
@@ -1650,15 +1650,61 @@
         const { data } = await client.rpc('get_rag_scorecard', { p_month: m });
         seriesByMonth[m] = data || [];
       }));
+      // Deals closed in the 6 trend months, for won vs lost per firm.
+      const winEnd = priorMonth(month, -1) + '-01'; // first day of the next month
+      const { data: closed, error: closedErr } = await AudacData.all(client.from('pipeline_entries')
+        .select('rep_firm_id, status, stage, actual_close_date').not('crm_id', 'is', null).in('status', ['Won', 'Lost'])
+        .gte('actual_close_date', trendMonths[0] + '-01').lt('actual_close_date', winEnd).order('id'));
+      if (closedErr) throw new Error('Could not load the closed deals: ' + closedErr.message);
       if (!win) { alert('Your browser blocked the report popup. Please allow popups for this site and try again.'); return; }
-      openExecutiveReportWindow(win, scorecardCache, month, accountHealth, trendMonths, seriesByMonth);
+      const extra = execExtras(scorecardCache, trendMonths, closed || []);
+      const reportId = ++execReportSeq;
+      execReports.set(reportId, { rows: scorecardCache.slice(), month, healthMap: new Map(accountHealth), trendMonths, seriesByMonth, extra });
+      openExecutiveReportWindow(win, scorecardCache, month, accountHealth, trendMonths, seriesByMonth, reportId, extra);
+    } catch (e) {
+      if (win) { win.document.open(); win.document.write(`<p style="font-family:sans-serif;color:#b3261e;padding:40px;">${escapeHtml(e.message || String(e))}</p>`); win.document.close(); }
+      else alert(e.message || String(e));
     } finally {
       btn.disabled = false;
       btn.textContent = 'Generate Executive Report';
     }
   });
 
-  function openExecutiveReportWindow(win, rows, month, healthMap, trendMonths, seriesByMonth) {
+  // The report's per-firm views beyond the scorecard: where the open pipeline
+  // sits, how the firms follow up our leads, and won vs lost deals over the
+  // 6 trend months (Canceled = a duplicate or a project that fell away, not
+  // a lost deal, 0100).
+  // JSON for the report window's inline script: every "<" escaped, so a firm
+  // name can never close that script tag.
+  const jsonForScript = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
+  function execExtras(rows, trendMonths, closed) {
+    const n = (v) => Number(v || 0);
+    const totalOpen = rows.reduce((s, r) => s + n(r.open_pipeline_value_usd), 0);
+    const pipeline = rows.filter(r => n(r.open_pipeline_value_usd) > 0 || n(r.open_pipeline_count) > 0)
+      .map(r => ({ firm: r.firm_name, value: n(r.open_pipeline_value_usd), count: n(r.open_pipeline_count), share: totalOpen ? n(r.open_pipeline_value_usd) / totalOpen : 0 }))
+      .map(p => ({ ...p, pct: p.share > 0 && p.share < 0.005 ? '<1%' : Math.round(p.share * 100) + '%' }))
+      .sort((a, b) => b.value - a.value);
+    const leads = rows.map(r => { const s = leadStats(r.rep_firm_id); return { firm: r.firm_name, handed: s.handed.length, done: s.done.length, waiting: s.waiting.length, late: s.late.length }; })
+      .filter(x => x.handed).sort((a, b) => b.handed - a.handed);
+    const done = (l) => leadData.latest.has(l.external_id) || l.crm_status_reason === 'Qualified';
+    const leadTrend = trendMonths.map(m => {
+      const inM = leadData.all.filter(l => String(l.created_on || '').slice(0, 7) === m);
+      return { month: m, handed: inM.length, done: inM.filter(done).length };
+    });
+    const nameOf = new Map(rows.map(r => [r.rep_firm_id, r.firm_name]));
+    const wl = new Map();
+    closed.forEach(d => {
+      if (d.status === 'Lost' && d.stage === 'Canceled') return;
+      const name = nameOf.get(d.rep_firm_id);
+      if (!name) return;
+      if (!wl.has(name)) wl.set(name, { firm: name, won: 0, lost: 0 });
+      wl.get(name)[d.status === 'Won' ? 'won' : 'lost']++;
+    });
+    const winLoss = [...wl.values()].sort((a, b) => (b.won + b.lost) - (a.won + a.lost) || b.won - a.won);
+    return { pipeline, totalOpen, leads, leadTrend, winLoss };
+  }
+
+  function openExecutiveReportWindow(win, rows, month, healthMap, trendMonths, seriesByMonth, reportId, extra) {
     const totalActivities = rows.reduce((s, r) => s + Number(r.activity_count), 0);
     const activeReps = rows.filter(r => Number(r.activity_count) > 0).length;
     const totalOpenPipelineValue = rows.reduce((s, r) => s + Number(r.open_pipeline_value_usd || 0), 0);
@@ -1666,6 +1712,8 @@
     const curSellout = rows.reduce((s, r) => s + Number(r.sellout_revenue || 0), 0);
     const priorSellout = rows.reduce((s, r) => s + Number(r.prior_sellout_revenue || 0), 0);
     const momPct = priorSellout === 0 ? null : ((curSellout - priorSellout) / priorSellout) * 100;
+    // Sell-out only once there is sell-out data, as on the dashboard tiles.
+    const hasSellout = curSellout > 0 || priorSellout > 0 || trendMonths.some(m => (seriesByMonth[m] || []).some(r => Number(r.sellout_revenue || 0) > 0));
 
     const ragColorBg = { Green: '#e8f5e9', Amber: '#fff6e0', Red: '#fdeaea' };
     const ragColorFg = { Green: '#2e7d32', Amber: '#b8860b', Red: '#b3261e' };
@@ -1677,7 +1725,7 @@
         <td>${row.open_pipeline_count} (${fmtEur(row.open_pipeline_value_usd)})</td>
         <td>${row.new_pipeline_count} (${fmtEur(row.new_pipeline_value_usd)})</td>
         <td>${row.education_count}</td>
-        <td>${momCell(row)}</td>
+        ${hasSellout ? `<td>${momCell(row)}</td>` : ''}
         <td><span class="rag-badge" style="background:${ragColorBg[row.rag_status]};color:${ragColorFg[row.rag_status]};">${row.rag_status}</span></td>
       </tr>
     `).join('');
@@ -1703,6 +1751,23 @@
     // month-to-month movement in how much business is actually being generated.
     const pipelineData = trendMonths.map(m => seriesByMonth[m].reduce((s, r) => s + Number(r.new_pipeline_value_usd || 0), 0));
     const selloutData = trendMonths.map(m => seriesByMonth[m].reduce((s, r) => s + Number(r.sellout_revenue || 0), 0));
+    // Sell-out only once there is sell-out data; until then that chart's slot
+    // shows the leads handed to the firms and followed up, per month.
+    const x = extra || { pipeline: [], totalOpen: 0, leads: [], leadTrend: [], winLoss: [] };
+    const leadDays = AudacShell.LEAD_FOLLOW_UP_DAYS;
+    const top = x.pipeline[0];
+    const barBox = (id, count) => `<div class="bar-box" style="height:${Math.max(120, 34 * count + 40)}px;"><canvas id="${id}"></canvas></div>`;
+    const pipelineHtml = x.pipeline.length
+      ? `<p class="lead-in"><strong>${escapeHtml(top.firm)}</strong> holds ${top.pct} of the open pipeline (${fmtEur(top.value)} of ${fmtEur(x.totalOpen)}).</p>${barBox('chart-pipeline-firms', x.pipeline.length)}`
+      : '<p>No open pipeline.</p>';
+    const leadTot = x.leads.reduce((s, l) => s + l.handed, 0), leadDone = x.leads.reduce((s, l) => s + l.done, 0);
+    const leadsHtml = x.leads.length
+      ? `<p class="lead-in"><strong>${leadDone} of ${leadTot}</strong> leads of the last ${leadDays} days followed up (reported in the portal, or Qualified in Dynamics).</p>${barBox('chart-leads-firms', x.leads.length)}`
+      : `<p>No leads handed to the rep firms in the last ${leadDays} days.</p>`;
+    const wonTot = x.winLoss.reduce((s, w) => s + w.won, 0), lostTot = x.winLoss.reduce((s, w) => s + w.lost, 0);
+    const winLossHtml = x.winLoss.length
+      ? `<p class="lead-in"><strong>${wonTot} won, ${lostTot} lost</strong> from ${escapeHtml(monthLabel(trendMonths[0]))} to ${escapeHtml(monthLabel(month))}${wonTot + lostTot ? ` (win rate ${Math.round(wonTot / (wonTot + lostTot) * 100)}%)` : ''}. Canceled deals (duplicates, projects that fell away) are left out.</p>${barBox('chart-winloss-firms', x.winLoss.length)}`
+      : '<p>No deals won or lost in the last 6 months.</p>';
 
     win.document.write(`<!doctype html><html><head><meta charset="utf-8">
       <title>Executive Report — ${escapeHtml(month)}</title>
@@ -1725,6 +1790,8 @@
         .chart-card h3{font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;margin:0 0 10px;}
         .exceptions-box{background:#fdeaea;border-radius:4px;padding:14px 18px;margin-top:10px;}
         .dormant-box{background:#fff6e0;border-radius:4px;padding:14px 18px;margin-top:10px;}
+        .lead-in{font-size:13px;margin:10px 0 6px;}
+        .bar-box{position:relative;width:100%;break-inside:avoid;}
         .btn{background:#d9a653;border:none;padding:10px 20px;font-weight:700;font-size:12px;text-transform:uppercase;border-radius:3px;cursor:pointer;margin-right:8px;}
         @media print { .no-print { display:none; } }
       </style></head><body>
@@ -1736,11 +1803,11 @@
         <div class="kpi-tile"><div class="kpi-label">Active Reps</div><div class="kpi-value">${activeReps} / ${rows.length}</div></div>
         <div class="kpi-tile"><div class="kpi-label">Open Pipeline (€)</div><div class="kpi-value">${fmtEur(totalOpenPipelineValue)}</div></div>
         <div class="kpi-tile"><div class="kpi-label">New Pipeline (Month, €)</div><div class="kpi-value">${fmtEur(totalNewPipelineValue)}</div></div>
-        <div class="kpi-tile"><div class="kpi-label">Sell-out MoM</div><div class="kpi-value">${momPct === null ? '—' : (momPct > 0 ? '+' : '') + momPct.toFixed(1) + '%'}</div></div>
+        ${hasSellout ? `<div class="kpi-tile"><div class="kpi-label">Sell-out MoM</div><div class="kpi-value">${momPct === null ? '—' : (momPct > 0 ? '+' : '') + momPct.toFixed(1) + '%'}</div></div>` : ''}
       </div>
 
       <h2>Rep Scorecard</h2>
-      <table><thead><tr><th>Firm</th><th>Activities</th><th>Demo Gear</th><th>Open Pipeline (€)</th><th>New Pipeline (Month, €)</th><th>Education</th><th>Sell-out MoM</th><th>RAG</th></tr></thead>
+      <table><thead><tr><th>Firm</th><th>Activities</th><th>Demo Gear</th><th>Open Pipeline (€)</th><th>New Pipeline (Month, €)</th><th>Education</th>${hasSellout ? '<th>Sell-out MoM</th>' : ''}<th>RAG</th></tr></thead>
       <tbody>${scorecardRows}</tbody></table>
 
       <h2>Exceptions</h2>
@@ -1749,15 +1816,27 @@
       <h2>Key Accounts</h2>
       <div class="dormant-box">${dormantHtml}</div>
 
+      <h2>Open Pipeline by Rep Firm</h2>
+      ${pipelineHtml}
+
+      <h2>Lead Follow-up by Rep Firm (Last ${leadDays} Days)</h2>
+      ${leadsHtml}
+
+      <h2>Won vs Lost by Rep Firm (Last 6 Months)</h2>
+      ${winLossHtml}
+
       <h2>6-Month Trends</h2>
       <div class="charts-grid">
         <div class="chart-card"><h3>Activities</h3><canvas id="chart-activities"></canvas></div>
         <div class="chart-card"><h3>New Pipeline Value (Entered That Month)</h3><canvas id="chart-pipeline"></canvas></div>
-        <div class="chart-card"><h3>Sell-out Revenue</h3><canvas id="chart-sellout"></canvas></div>
+        ${hasSellout ? '<div class="chart-card"><h3>Sell-out Revenue</h3><canvas id="chart-sellout"></canvas></div>' : ''}
+        <div class="chart-card"><h3>Leads Handed to Firms / Followed Up</h3><canvas id="chart-leads"></canvas></div>
       </div>
 
       <div class="no-print" style="margin-top:24px;">
         <button class="btn" onclick="window.print()">Print / Save as PDF</button>
+        <button class="btn" id="mail-btn" title="Downloads the report as PDF and opens a mail to the executive in your own mail app" onclick="if (window.opener && window.opener.AudacExecReportMail) window.opener.AudacExecReportMail(${reportId}, this); else alert('The dashboard tab is closed. Generate the report again from the dashboard.');">Email report</button>
+        <div id="mail-status" style="margin-top:12px;font-size:12px;color:#666;"></div>
       </div>
 
       <script src="https://cdn.jsdelivr.net/npm/chart.js@4.6.2/dist/chart.umd.min.js" integrity="sha384-wFIO1nJgUOP2XDesMi2Xqyej8+jLnzOfBrJbdvz7Pp+UI88xOiL08fKFupi2KqR0" crossorigin="anonymous"><\/script>
@@ -1766,11 +1845,263 @@
         const commonOpts = { responsive: true, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } };
         new Chart(document.getElementById('chart-activities'), { type: 'line', data: { labels, datasets: [{ data: ${JSON.stringify(activityData)}, borderColor: '#d9a653', backgroundColor: '#d9a65333', fill: true, tension: .3 }] }, options: commonOpts });
         new Chart(document.getElementById('chart-pipeline'), { type: 'bar', data: { labels, datasets: [{ data: ${JSON.stringify(pipelineData)}, backgroundColor: '#000000' }] }, options: commonOpts });
-        new Chart(document.getElementById('chart-sellout'), { type: 'line', data: { labels, datasets: [{ data: ${JSON.stringify(selloutData)}, borderColor: '#2e7d32', backgroundColor: '#2e7d3233', fill: true, tension: .3 }] }, options: commonOpts });
+        const el = (id) => document.getElementById(id);
+        if (el('chart-sellout')) new Chart(el('chart-sellout'), { type: 'line', data: { labels, datasets: [{ data: ${JSON.stringify(selloutData)}, borderColor: '#2e7d32', backgroundColor: '#2e7d3233', fill: true, tension: .3 }] }, options: commonOpts });
+        const leadTrend = ${jsonForScript(x.leadTrend)};
+        new Chart(el('chart-leads'), { type: 'bar', data: { labels, datasets: [
+          { label: 'Handed', data: leadTrend.map(t => t.handed), backgroundColor: '#cfcfcf' },
+          { label: 'Followed up', data: leadTrend.map(t => t.done), backgroundColor: '#d9a653' } ] },
+          options: { ...commonOpts, plugins: { legend: { display: true, position: 'bottom', labels: { boxWidth: 10 } } } } });
+        // Per-firm bars: horizontal, sorted, fixed height per firm.
+        const hbar = (id, labels2, datasets, money) => { if (!el(id)) return; new Chart(el(id), { type: 'bar', data: { labels: labels2, datasets },
+          options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { display: datasets.length > 1, position: 'bottom', labels: { boxWidth: 10 } },
+              tooltip: { callbacks: money ? { label: (c) => ' €' + Math.round(c.raw).toLocaleString('en-US') } : {} } },
+            scales: { x: { beginAtZero: true, stacked: datasets.length > 1, ticks: money ? { callback: (v) => '€' + (v >= 1000 ? Math.round(v / 1000) + 'k' : v) } : { precision: 0 } }, y: { stacked: datasets.length > 1 } } } }); };
+        const pipe = ${jsonForScript(x.pipeline)};
+        hbar('chart-pipeline-firms', pipe.map(p => p.firm + '  ' + p.pct + ' · ' + p.count + ' deal' + (p.count === 1 ? '' : 's')), [{ data: pipe.map(p => p.value), backgroundColor: '#d9a653' }], true);
+        const lf = ${jsonForScript(x.leads)};
+        hbar('chart-leads-firms', lf.map(l => l.firm), [
+          { label: 'Followed up', data: lf.map(l => l.done), backgroundColor: '#2e7d32' },
+          { label: 'Waiting ≤ ${LEAD_WAIT_DAYS} days', data: lf.map(l => l.waiting - l.late), backgroundColor: '#e0b44c' },
+          { label: 'Waiting > ${LEAD_WAIT_DAYS} days', data: lf.map(l => l.late), backgroundColor: '#b3261e' } ]);
+        const wl = ${jsonForScript(x.winLoss)};
+        hbar('chart-winloss-firms', wl.map(w => w.firm), [
+          { label: 'Won', data: wl.map(w => w.won), backgroundColor: '#2e7d32' },
+          { label: 'Lost', data: wl.map(w => w.lost), backgroundColor: '#b3261e' } ]);
       <\/script>
       </body></html>`);
     win.document.close();
   }
+
+  // ---------- Executive report by mail ----------
+  // Same flow as the month overview to a firm: the PDF goes to Downloads and
+  // the mail opens in the manager's own mail app, addressed to the active
+  // executive account(s), to drag the PDF into. Internal only: the PDF keeps
+  // the RAG and pipeline values the report window shows. Each report window
+  // mails the data it was generated with (execReports), not whatever the
+  // dashboard shows by the time the button is clicked.
+  const execReports = new Map();
+  let execReportSeq = 0;
+
+  function execFigures(r) {
+    const n = (v) => Number(v || 0);
+    const sum = (rows, k) => rows.reduce((s, x) => s + n(x[k]), 0);
+    const sell = sum(r.rows, 'sellout_revenue'), prior = sum(r.rows, 'prior_sellout_revenue');
+    const trend = r.trendMonths.map(m => ({
+      month: m,
+      activities: sum(r.seriesByMonth[m] || [], 'activity_count'),
+      newPipeline: sum(r.seriesByMonth[m] || [], 'new_pipeline_value_usd'),
+      sellout: sum(r.seriesByMonth[m] || [], 'sellout_revenue'),
+    }));
+    const health = [...r.healthMap.entries()].filter(([, h]) => h.keyTotal || h.followUp.length);
+    const firmName = (id) => (r.rows.find(x => x.rep_firm_id === id) || {}).firm_name || '(unknown firm)';
+    const rag = { Green: 0, Amber: 0, Red: 0 };
+    r.rows.forEach(x => { if (x.rag_status in rag) rag[x.rag_status]++; });
+    return {
+      activities: sum(r.rows, 'activity_count'),
+      activeFirms: r.rows.filter(x => n(x.activity_count) > 0).length,
+      firms: r.rows.length,
+      openPipeline: sum(r.rows, 'open_pipeline_value_usd'),
+      newPipeline: sum(r.rows, 'new_pipeline_value_usd'),
+      // Sell-out only once there is sell-out data, as on the dashboard tiles.
+      hasSellout: sell > 0 || prior > 0 || trend.some(t => t.sellout > 0),
+      momPct: prior === 0 ? null : ((sell - prior) / prior) * 100,
+      rag,
+      flagged: r.rows.filter(x => x.rag_status === 'Red' || n(x.activity_count) === 0),
+      keyTotal: health.reduce((s, [, h]) => s + h.keyTotal, 0),
+      keyContacted: health.reduce((s, [, h]) => s + h.keyContacted, 0),
+      keyByFirm: health.filter(([, h]) => h.keyTotal).map(([id, h]) => `${firmName(id)} ${h.keyContacted}/${h.keyTotal}`),
+      followUp: health.flatMap(([id, h]) => h.followUp.map(a => `${a.name} (${firmName(id)})`)),
+      trend,
+    };
+  }
+  const momText = (row) => {
+    const cur = Number(row.sellout_revenue || 0), prior = Number(row.prior_sellout_revenue || 0);
+    if (!prior && !cur) return '—';
+    if (!prior) return 'New';
+    const pct = ((cur - prior) / prior) * 100;
+    return `${pct > 0 ? '+' : ''}${pct.toFixed(0)}%`;
+  };
+  const exceptionText = (x) => `${x.firm_name}: ${Number(x.activity_count) === 0 ? 'no activity submitted' : x.activity_count + ' activities'}, RAG ${x.rag_status}`;
+
+  async function execReportPdf(r, f) {
+    await loadPdfMake();
+    const logo = await logoDataUrl();
+    const GOLD = '#b8873a', MUTED = '#6b6b6b', LINE = '#dddddd';
+    const RAG_FG = { Green: '#2e7d32', Amber: '#b8860b', Red: '#b3261e' };
+    const h2 = (t) => ({ text: t, style: 'h2' });
+    const tableLayout = { hLineWidth: (i) => (i === 1 ? 0.8 : 0.4), vLineWidth: () => 0, hLineColor: (i) => (i === 1 ? GOLD : LINE), paddingTop: () => 4, paddingBottom: () => 4, paddingLeft: () => 4, paddingRight: () => 6 };
+    const table = (head, rows, widths) => ({
+      table: { headerRows: 1, widths, body: [head.map(h => ({ text: h, style: 'th' })), ...rows.map(row => row.map(c => (c && typeof c === 'object') ? c : ({ text: c == null ? '' : String(c), style: 'td' })))] },
+      layout: tableLayout, margin: [0, 0, 0, 14],
+    });
+
+    const kpis = [['Total activities', String(f.activities)], ['Active rep firms', `${f.activeFirms} / ${f.firms}`],
+      ['Open pipeline (€)', fmtEur(f.openPipeline)], ['New pipeline (month, €)', fmtEur(f.newPipeline)]];
+    if (f.hasSellout) kpis.push(['Sell-out MoM', f.momPct === null ? '—' : `${f.momPct > 0 ? '+' : ''}${f.momPct.toFixed(1)}%`]);
+
+    const content = [
+      { columns: [
+          logo ? { image: logo, width: 46 } : { text: 'AUDAC', bold: true, fontSize: 18, width: 70 },
+          { stack: [{ text: 'Executive Performance Report', style: 'h1' }, { text: `${monthLabel(r.month)} · generated ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`, color: MUTED }], margin: [12, 4, 0, 0] },
+        ], margin: [0, 0, 0, 16] },
+      { table: { widths: kpis.map(() => '*'), body: [
+          kpis.map(([k]) => ({ text: k.toUpperCase(), fontSize: 7, color: MUTED, characterSpacing: 0.5 })),
+          kpis.map(([, v]) => ({ text: v, fontSize: 15, bold: true })),
+        ] }, layout: { hLineWidth: (i, node) => (i === 0 || i === node.table.body.length ? 0.8 : 0), vLineWidth: () => 0, hLineColor: () => GOLD, paddingTop: () => 6, paddingBottom: () => 6 }, margin: [0, 0, 0, 18] },
+      h2('Rep Scorecard'),
+      table(['Firm', 'Activities', 'Demo gear', 'Open pipeline (€)', 'New pipeline (month, €)', 'Education', ...(f.hasSellout ? ['Sell-out MoM'] : []), 'RAG'],
+        r.rows.map(x => [x.firm_name, x.activity_count, x.demo_gear_count,
+          `${x.open_pipeline_count} (${fmtEur(x.open_pipeline_value_usd)})`, `${x.new_pipeline_count} (${fmtEur(x.new_pipeline_value_usd)})`,
+          x.education_count, ...(f.hasSellout ? [momText(x)] : []),
+          { text: x.rag_status || '', style: 'td', bold: true, color: RAG_FG[x.rag_status] || '#1a1a1a' }]),
+        ['*', 46, 42, 74, 84, 44, ...(f.hasSellout ? [48] : []), 40]),
+      h2('Exceptions'),
+      f.flagged.length ? { ul: f.flagged.map(exceptionText), margin: [0, 0, 0, 14] } : { text: 'No exceptions: all rep firms on track.', color: RAG_FG.Green, margin: [0, 0, 0, 14] },
+      h2('Key Accounts'),
+      f.keyTotal
+        ? { stack: [
+            { text: [{ text: `${f.keyContacted} of ${f.keyTotal}`, bold: true }, ` key accounts (TOP AUDAC LEAD or AUDAC Partner) had contact in the last 3 months: ${f.keyByFirm.join(', ')}.`] },
+            ...(f.followUp.length ? [{ text: [{ text: 'To follow up', bold: true }, ` (a deal in the last 12 months, no contact in 3 months): ${f.followUp.join(', ')}.`], margin: [0, 6, 0, 0] }] : []),
+          ], lineHeight: 1.25, margin: [0, 0, 0, 14] }
+        : { text: 'No key accounts assigned yet.', style: 'muted', margin: [0, 0, 0, 14] },
+    ];
+
+    // Horizontal bars, drawn as vectors: one row per firm, the segments
+    // stacked, scaled to the largest row.
+    const BAR_W = 250;
+    const hbars = (items, segs, valueText) => {
+      const max = Math.max(1, ...items.map(it => segs(it).reduce((s, g) => s + g.v, 0)));
+      return {
+        table: { widths: [150, BAR_W, '*'], body: items.map(it => {
+          let x0 = 0;
+          const rects = segs(it).filter(g => g.v > 0).map(g => { const w = Math.max(1.5, g.v / max * BAR_W); const r = { type: 'rect', x: x0, y: 0, w, h: 9, color: g.color }; x0 += w; return r; });
+          return [{ text: it.firm, style: 'td' }, rects.length ? { canvas: rects, margin: [0, 1, 0, 0] } : { text: '' }, { text: valueText(it), style: 'td', color: MUTED }];
+        }) },
+        layout: { hLineWidth: () => 0, vLineWidth: () => 0, paddingTop: () => 2.5, paddingBottom: () => 2.5, paddingLeft: () => 0, paddingRight: () => 6 },
+        margin: [0, 0, 0, 6],
+      };
+    };
+    const legend = (items) => ({ columns: items.map(([label, color]) => ({ width: 'auto', columns: [{ canvas: [{ type: 'rect', x: 0, y: 2, w: 7, h: 7, color }], width: 11 }, { text: label, fontSize: 7.5, color: MUTED, width: 'auto' }] })), columnGap: 12, margin: [0, 0, 0, 14] });
+    const lead = (parts) => ({ text: parts, margin: [0, 0, 0, 8] });
+    const x = r.extra || { pipeline: [], totalOpen: 0, leads: [], leadTrend: [], winLoss: [] };
+    const leadDays = AudacShell.LEAD_FOLLOW_UP_DAYS;
+
+    content.push({ unbreakable: true, stack: [h2('Open Pipeline by Rep Firm'), ...(x.pipeline.length ? [
+      lead([{ text: x.pipeline[0].firm, bold: true }, ` holds ${x.pipeline[0].pct} of the open pipeline (${fmtEur(x.pipeline[0].value)} of ${fmtEur(x.totalOpen)}).`]),
+      hbars(x.pipeline, p => [{ v: p.value, color: GOLD }], p => `${fmtEur(p.value)} · ${p.pct} · ${p.count} deal${p.count === 1 ? '' : 's'}`),
+      { text: '', margin: [0, 0, 0, 8] },
+    ] : [{ text: 'No open pipeline.', style: 'muted', margin: [0, 0, 0, 14] }])] });
+
+    const lTot = x.leads.reduce((s, l) => s + l.handed, 0), lDone = x.leads.reduce((s, l) => s + l.done, 0);
+    content.push({ unbreakable: true, stack: [h2(`Lead Follow-up by Rep Firm (Last ${leadDays} Days)`), ...(x.leads.length ? [
+      lead([{ text: `${lDone} of ${lTot}`, bold: true }, ' leads followed up (reported in the portal, or Qualified in Dynamics).']),
+      hbars(x.leads, l => [{ v: l.done, color: RAG_FG.Green }, { v: l.waiting - l.late, color: '#e0b44c' }, { v: l.late, color: RAG_FG.Red }], l => `${l.done} of ${l.handed}${l.late ? ` · ${l.late} waiting >${LEAD_WAIT_DAYS} days` : ''}`),
+      legend([['Followed up', RAG_FG.Green], [`Waiting ≤ ${LEAD_WAIT_DAYS} days`, '#e0b44c'], [`Waiting > ${LEAD_WAIT_DAYS} days`, RAG_FG.Red]]),
+    ] : [{ text: `No leads handed to the rep firms in the last ${leadDays} days.`, style: 'muted', margin: [0, 0, 0, 14] }])] });
+
+    const wTot = x.winLoss.reduce((s, w) => s + w.won, 0), lsTot = x.winLoss.reduce((s, w) => s + w.lost, 0);
+    content.push({ unbreakable: true, stack: [h2('Won vs Lost by Rep Firm (Last 6 Months)'), ...(x.winLoss.length ? [
+      lead([{ text: `${wTot} won, ${lsTot} lost`, bold: true }, `${wTot + lsTot ? ` (win rate ${Math.round(wTot / (wTot + lsTot) * 100)}%)` : ''}, ${monthLabel(r.trendMonths[0])} to ${monthLabel(r.month)}. Canceled deals (duplicates, projects that fell away) are left out.`]),
+      hbars(x.winLoss, w => [{ v: w.won, color: RAG_FG.Green }, { v: w.lost, color: RAG_FG.Red }], w => `${w.won} won · ${w.lost} lost`),
+      legend([['Won', RAG_FG.Green], ['Lost', RAG_FG.Red]]),
+    ] : [{ text: 'No deals won or lost in the last 6 months.', style: 'muted', margin: [0, 0, 0, 14] }])] });
+
+    // Heading and table on one page: the trend table is short.
+    const leadByMonth = new Map(x.leadTrend.map(t => [t.month, t]));
+    content.push({ unbreakable: true, stack: [
+      h2('6-Month Trends'),
+      table(['Month', 'Activities', 'New pipeline (entered that month, €)', 'Leads handed', 'Followed up', ...(f.hasSellout ? ['Sell-out'] : [])],
+        f.trend.map(t => [monthLabel(t.month), t.activities, fmtEur(t.newPipeline), leadByMonth.get(t.month)?.handed ?? 0, leadByMonth.get(t.month)?.done ?? 0, ...(f.hasSellout ? [fmtMoney(t.sellout)] : [])]),
+        ['*', 56, 130, 60, 60, ...(f.hasSellout ? [70] : [])]),
+    ] });
+
+    const doc = {
+      pageSize: 'LETTER', pageMargins: [40, 40, 40, 48],
+      info: { title: `AUDAC executive report · ${monthLabel(r.month)}`, author: 'AUDAC', subject: 'Executive Performance Report' },
+      defaultStyle: { fontSize: 9, color: '#1a1a1a' },
+      styles: {
+        h1: { fontSize: 18, bold: true },
+        h2: { fontSize: 11, bold: true, color: GOLD, margin: [0, 4, 0, 6] },
+        th: { fontSize: 7.5, bold: true, color: MUTED },
+        td: { fontSize: 8.5 },
+        muted: { color: MUTED, italics: true },
+      },
+      content,
+      footer: (page, pages) => ({ columns: [
+        { text: `AUDAC Rep Portal · internal · ${location.host}`, color: MUTED, fontSize: 7.5 },
+        { text: `Page ${page} of ${pages}`, alignment: 'right', color: MUTED, fontSize: 7.5 },
+      ], margin: [40, 16, 40, 0] }),
+    };
+    const pdf = window.pdfMake.createPdf(doc);
+    return await new Promise((res) => pdf.getBlob(res));
+  }
+
+  function execMailText(r, f, greeting) {
+    const lines = [greeting, '', `Here is the AUDAC Rep Portal executive report for ${monthLabel(r.month)}.`, '',
+      `Activities: ${f.activities}`,
+      `Active rep firms: ${f.activeFirms} of ${f.firms}`,
+      `Open pipeline: ${fmtEur(f.openPipeline)}`,
+      `New pipeline this month: ${fmtEur(f.newPipeline)}`,
+      `RAG: ${f.rag.Green} green, ${f.rag.Amber} amber, ${f.rag.Red} red`];
+    if (f.keyTotal) lines.push(`Key accounts with contact in the last 3 months: ${f.keyContacted} of ${f.keyTotal}`);
+    const x = r.extra;
+    if (x?.pipeline.length) lines.push(`Largest share of the open pipeline: ${x.pipeline[0].firm}, ${x.pipeline[0].pct}`);
+    if (x?.leads.length) lines.push(`Leads of the last ${AudacShell.LEAD_FOLLOW_UP_DAYS} days followed up: ${x.leads.reduce((s, l) => s + l.done, 0)} of ${x.leads.reduce((s, l) => s + l.handed, 0)}`);
+    if (x?.winLoss.length) lines.push(`Deals of the last 6 months: ${x.winLoss.reduce((s, w) => s + w.won, 0)} won, ${x.winLoss.reduce((s, w) => s + w.lost, 0)} lost`);
+    lines.push('', f.flagged.length ? 'Exceptions:' : 'No exceptions: all rep firms on track.');
+    f.flagged.forEach(x => lines.push('- ' + exceptionText(x)));
+    lines.push('', 'The attached PDF has the scorecard per firm, the key accounts, the pipeline, lead follow-up and won vs lost per firm, and the 6-month trends.',
+      `The live view is always here: ${location.origin}/executive`, '', 'Thanks,');
+    return lines.join('\n');
+  }
+
+  let execMailBusy = false;
+  window.AudacExecReportMail = async function (reportId, btn) {
+    const doc = btn?.ownerDocument;
+    const status = (html) => { const el = doc?.getElementById('mail-status'); if (el) el.innerHTML = html; };
+    const r = execReports.get(reportId);
+    if (!r) { status('This report is no longer available here. Generate it again from the dashboard.'); return; }
+    if (execMailBusy) return;
+    execMailBusy = true; if (btn) btn.disabled = true;
+    try {
+      status('Preparing the report…');
+      const { data: people, error } = await client.from('profiles')
+        .select('full_name, email, is_test_account').eq('role', 'executive').eq('is_active', true);
+      if (error) throw new Error('Could not load the executive account: ' + error.message);
+      const to = (people || []).filter(p => p.email && !p.is_test_account);
+      if (!to.length) throw new Error('There is no active executive account to email.');
+      // The review is the source of the RAG: warn when the month isn't closed.
+      const { data: reviews } = await client.from('monthly_reviews').select('rep_firm_id').eq('reporting_month', r.month).eq('is_finalized', true);
+      const done = new Set((reviews || []).map(x => x.rep_firm_id));
+      const open = r.rows.filter(x => !done.has(x.rep_firm_id));
+      if (open.length && !confirm(`${plural(open.length, 'review')} for ${monthLabel(r.month)} ${open.length === 1 ? 'is' : 'are'} not finalized yet (${open.map(x => x.firm_name).join(', ')}). Email the report anyway?`)) { status(''); return; }
+
+      const f = execFigures(r);
+      const fileName = `AUDAC executive report ${r.month}.pdf`;
+      downloadBlob(await execReportPdf(r, f), fileName);
+      const firstNames = to.map(p => String(p.full_name || '').trim().split(/\s+/)[0]).filter(Boolean);
+      const greeting = firstNames.length === to.length && to.length <= 2 ? 'Hi ' + firstNames.join(' and ') + ',' : 'Hi all,';
+      const subject = `AUDAC executive report ${monthLabel(r.month)}`;
+      const body = execMailText(r, f, greeting);
+      const recipients = to.map(p => encodeURIComponent(p.email)).join(',');
+      let url = `mailto:${recipients}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      if (url.length > 1900) {
+        let copied = false;
+        try { await navigator.clipboard.writeText(body); copied = true; } catch (e) { /* no clipboard access */ }
+        url = `mailto:${recipients}?subject=${encodeURIComponent(subject)}`;
+        status(copied
+          ? `Mail opened. The text is on your clipboard: paste it (Ctrl+V), then drag <b>${escapeHtml(fileName)}</b> from Downloads into the mail.`
+          : `Mail opened without its text (too long for your mail app). Drag <b>${escapeHtml(fileName)}</b> from Downloads into the mail.`);
+      } else status(`Mail opened. Drag <b>${escapeHtml(fileName)}</b> from Downloads into it.`);
+      location.href = url;
+    } catch (e) {
+      status(`<span style="color:#b3261e;">${escapeHtml(e.message || String(e))}</span>`);
+    } finally {
+      execMailBusy = false; if (btn) btn.disabled = false;
+    }
+  };
 
   // ---------- Review state (per firm, for the selected month) ----------
   let reviewByFirm = new Map();
@@ -1863,10 +2194,12 @@
       });
       // Only recent leads ask for follow-up (AudacShell.LEAD_FOLLOW_UP_DAYS); older ones are history.
       const since = new Date(Date.now() - AudacShell.LEAD_FOLLOW_UP_DAYS * 86400000).toISOString();
-      const leads = (leadRows.data || []).filter(l => l.rep_firm_id && (l.route === 'rep' || l.route === 'trade_show')
-        && (l.created_on || '') >= since
+      // Every lead ever handed to a firm (all), for the executive report's
+      // month trend; leads = the recent ones that still ask for follow-up.
+      const all = (leadRows.data || []).filter(l => l.rep_firm_id && (l.route === 'rep' || l.route === 'trade_show')
         && (['Forwarded', 'Qualified'].includes(l.crm_status_reason) || latest.has(l.external_id)));
-      leadData = { leads, latest, byLead, rep: new Map((leadReps.data || []).map(r => [r.external_id, r.rep])) };
+      const leads = all.filter(l => (l.created_on || '') >= since);
+      leadData = { leads, all, latest, byLead, rep: new Map((leadReps.data || []).map(r => [r.external_id, r.rep])) };
     }
     // Test accounts (a manager trying the app as a rep) never count as a firm's rep.
     // ...nor does a new sign-up AUDAC hasn't approved yet (0081).
